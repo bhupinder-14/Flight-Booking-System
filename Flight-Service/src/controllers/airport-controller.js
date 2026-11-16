@@ -38,6 +38,48 @@ async function getAirports(req, res) {
   }
 }
 
+async function getAirportCatalog(req, res) {
+  try {
+    const airports = await AirportService.getAirportCatalog();
+    const data = airports.map((airport) => {
+      const row = airport.get({ plain: true });
+      return {
+        id: row.id,
+        code: row.code,
+        name: row.name,
+        address: row.address,
+        city: row.City ? { id: row.City.id, name: row.City.name } : null,
+        coordinates: row.latitude == null || row.longitude == null
+          ? null
+          : { latitude: Number(row.latitude), longitude: Number(row.longitude) },
+        coordinateProvenance: row.coordinateSource ? {
+          source: row.coordinateSource,
+          recordId: row.coordinateSourceRecordId,
+          retrievedAt: row.coordinateRetrievedAt,
+        } : null,
+      };
+    });
+    return res.status(StatusCodes.OK).json({ success: true, message: "Airport catalog loaded", data, error: null });
+  } catch (error) {
+    return res.status(error.statusCode || StatusCodes.INTERNAL_SERVER_ERROR).json({
+      success: false,
+      error: { code: "AIRPORT_CATALOG_UNAVAILABLE", message: error.message },
+    });
+  }
+}
+
+async function getReachableDestinations(req, res) {
+  try {
+    const data = await AirportService.getReachableDestinations(req.params.code);
+    return res.status(StatusCodes.OK).json({ success: true, message: "Reachable destinations loaded", data, error: null });
+  } catch (error) {
+    return res.status(error.statusCode || StatusCodes.INTERNAL_SERVER_ERROR).json({
+      success: false,
+      error: { code: error.statusCode === StatusCodes.NOT_FOUND ? "AIRPORT_NOT_FOUND" : "DESTINATIONS_UNAVAILABLE", message: error.message },
+    });
+  }
+}
+
 /**
  * GET : /airports/:id
  * req-body {}
@@ -92,6 +134,8 @@ async function updateAirport(req, res) {
 module.exports = {
   createAirport,
   getAirports,
+  getAirportCatalog,
+  getReachableDestinations,
   getAirport,
   destroyAirport,
   updateAirport,

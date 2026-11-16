@@ -2,6 +2,7 @@ const { StatusCodes } = require("http-status-codes");
 
 const { UserService } = require("../services");
 const { SuccessResponse, ErrorResponse } = require("../utils/common");
+const { toSafeUser } = require("../utils/safe-user");
 
 /**
  * POST : /signup
@@ -13,7 +14,7 @@ async function signup(req, res) {
       email: req.body.email,
       password: req.body.password,
     });
-    SuccessResponse.data = user;
+    SuccessResponse.data = toSafeUser(user);
     return res.status(StatusCodes.CREATED).json(SuccessResponse);
   } catch (error) {
     console.log(error);
@@ -57,7 +58,7 @@ async function addRoleToUser(req, res) {
       role: req.body.role,
       id: req.body.id,
     });
-    SuccessResponse.data = user;
+    SuccessResponse.data = toSafeUser(user);
     return res.status(StatusCodes.CREATED).json(SuccessResponse);
   } catch (error) {
     console.log(error);
@@ -75,7 +76,7 @@ async function addRoleToUser(req, res) {
 async function addAdminRoleToUser(req, res) {
   try {
     const user = await UserService.addAdminRoleToUser(req.body.id);
-    SuccessResponse.data = user;
+    SuccessResponse.data = toSafeUser(user);
     return res.status(StatusCodes.CREATED).json(SuccessResponse);
   } catch (error) {
     console.log(error);
@@ -93,7 +94,7 @@ async function addAdminRoleToUser(req, res) {
 async function addFlightCompanyRoleToUser(req, res) {
   try {
     const user = await UserService.addFlightCompanyRoleToUser(req.body.id);
-    SuccessResponse.data = user;
+    SuccessResponse.data = toSafeUser(user);
     return res.status(StatusCodes.CREATED).json(SuccessResponse);
   } catch (error) {
     console.log(error);

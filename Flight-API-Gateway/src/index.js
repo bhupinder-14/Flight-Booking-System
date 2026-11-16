@@ -22,6 +22,11 @@ app.use(
     target: ServerConfig.FLIGHT_SERVICE,
     changeOrigin: true,
     pathRewrite: { "^/flightsService": "/" },
+    on: {
+      proxyReq(proxyReq, req) {
+        proxyReq.setHeader("x-internal-auth", req.gatewayAssertion);
+      },
+    },
   })
 );
 app.use(
@@ -31,6 +36,11 @@ app.use(
     target: ServerConfig.BOOKING_SERVICE,
     changeOrigin: true,
     pathRewrite: { "^/bookingService": "/" },
+    on: {
+      proxyReq(proxyReq, req) {
+        proxyReq.setHeader("x-internal-auth", req.gatewayAssertion);
+      },
+    },
   })
 );
 

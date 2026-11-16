@@ -92,6 +92,7 @@ Edit each `.env` and replace the placeholders with values for that laptop. In pa
 - Keep the four `DB_NAME` values distinct as shown in the templates.
 - Keep `DB_HOST=127.0.0.1` for a native local MySQL server. The application configs otherwise fall back to the hostname `mysql`, which is generally used in container networks.
 - Set a private, random `JWT_SECRET` in the Gateway's `.env`; do not commit or share it. The other Gateway settings should use the local service URLs and tested port.
+- Set three independent 32-byte random internal-auth secrets: `GATEWAY_BOOKING_SECRET` must match between Gateway and Booking `.env`; `GATEWAY_FLIGHT_SECRET` must match between Gateway and Flight; `BOOKING_FLIGHT_SECRET` must match between Booking and Flight. Keep them private and different from `JWT_SECRET`. These short-lived HMAC assertions let downstream services verify Gateway user/role identity and Booking service calls without trusting client-supplied identity headers.
 - Set `RECEPIENT_EMAIL` in Booking Service if you want booking notifications addressed to a particular mailbox. The spelling is `RECEPIENT_EMAIL` in the code.
 - `GMAIL_EMAIL` and `GMAIL_PASS` in Notification Service can remain blank for local notification logging. Configure them only if you want actual email delivery.
 - `DB_DIALECT` is `mysql` in the templates; the configs default to `mysql` if it is omitted.
@@ -176,8 +177,15 @@ foreach ($service in $serviceDirs) {
 
 Run the commands from each service directory after configuring `.env` and creating its database. The project uses `src/config/config.js`, `src/migrations`, and (where present) `src/seeders`; these explicit paths are needed because the Sequelize CLI defaults do not match this layout.
 
+**Existing Flight database warning:** the repository's older `20250802065736-update-airport-flight-association.js` migration deletes all rows in `Flights` before adding constraints. First check the Flight migration ledger with the `db:migrate:status` command shown below. Do not run Flight `db:migrate` against a populated database while this migration is pending. Only run it if the migration is already recorded as executed, or against a verified fresh/empty isolated demo database after reviewing the migration. The Phase 1 migrations are additive; this work did not run any migration against an existing database.
+
 ```powershell
-# Flight Service: create tables, then load airplane/city/airport/flight examples
+# First inspect each service's migration status before migrating.
+Push-Location .\Flight-Service
+npx sequelize-cli db:migrate:status --config src/config/config.js --migrations-path src/migrations --env development
+Pop-Location
+
+# Flight Service: only migrate when the warning above is cleared; then load examples
 Push-Location .\Flight-Service
 npx sequelize-cli db:migrate --config src/config/config.js --migrations-path src/migrations --env development
 npx sequelize-cli db:seed:all --config src/config/config.js --seeders-path src/seeders --env development
@@ -199,6 +207,8 @@ Push-Location .\Flights-Notification-Service
 npx sequelize-cli db:migrate --config src/config/config.js --migrations-path src/migrations --env development
 Pop-Location
 ```
+
+For the updated API, Booking adds reservation state, passengers, payment idempotency, and a notification outbox; Flight adds a reservation ledger and nullable airport-coordinate/provenance columns; Notification adds event deduplication. These new migrations are additive, but a Flight migration run still processes the older migration if it is pending. Read [the Phase 1 contract and migration notes](./docs/backend-remediation-contract.md) before applying any schema changes. Do not use `db:migrate:undo:all` or drop a project database.
 
 Run Flight and Gateway seeders once for a fresh local database. The Gateway's seeded user password is not documented by the code; create a known customer with `/api/v1/user/signup` for the demo workflow instead. No destructive migration or database reset is required.
 
@@ -238,6 +248,8 @@ The configured URLs are:
 | Booking Service | `http://localhost:3001` | `GET /api/v1/info` |
 | API Gateway | `http://localhost:3002` | `GET /api/v1/info` (requires `x-access-token`) |
 | Notification Service | `http://localhost:3003` | `GET /api/v1/info` |
+
+The frontend-facing contract is documented in [OpenAPI](./docs/openapi.yaml). Notable additions are `GET /flightsService/api/v1/airports/catalog`, `GET /flightsService/api/v1/airports/{code}/destinations`, authenticated `GET /bookingService/api/v1/bookings` and `GET /bookingService/api/v1/bookings/{id}`, and `POST /bookingService/api/v1/bookings/{id}/cancel`.
 
 The info routes verify the HTTP handler only; they are not database-readiness checks. In PowerShell, verify an unauthenticated info route with:
 
@@ -294,8 +306,8 @@ $flight = $search.data | Select-Object -First 1
 # Request body field spelling is noofSeats (all lower-case except the S).
 $bookingBody = @{
   flightId = $flight.id
-  userId = $userId
   noofSeats = 1
+  passengers = @(@{ fullName = 'Demo Passenger' })
 } | ConvertTo-Json
 $booking = Invoke-RestMethod -Method Post `
   -Uri "$gateway/bookingService/api/v1/bookings" `
@@ -322,7 +334,11 @@ Invoke-RestMethod -Method Post `
 
 Flight search supports `trips` in `FROM-TO` form, plus optional `travellers`, `price`, `tripDate`, and `sort` query values. For example, `sort=price_DESC,departureTime_ASC` follows the implementation's sorting format.
 
-Payment is a simulated state change in Booking Service. There is no external payment provider. The idempotency-key tracking is in memory, so it is not durable across service restarts.
+Payment is a simulated state change in Booking Service. There is no external payment provider. Payment idempotency is stored on the booking row and serialized by a row lock; replaying the same key for the same user/booking returns the prior success without a second outbox event. The payment response contains `data.status`, `data.idempotent`, an updated safe booking DTO, and `data.notificationStatus` (`queued` means RabbitMQ confirmed receipt, not that an email was delivered; `pending` means it is still in the outbox).
+
+Create requests now require one passenger `{ fullName }` per reserved seat. The server derives `userId` from the Gateway's verified identity. A legacy `userId` request field may be omitted; if included, it must match the authenticated user. Customer booking history is scoped to the signed-in user.
+
+Run the isolated unit tests (they use mocks and do not connect to local databases) with `npm test` in each of the four service directories.
 
 ## Notification behavior and Gmail setup
 
@@ -353,4 +369,6 @@ The Notification Service also exposes `POST /api/v1/tickets` for its separate ti
 - Payment success is simulated in Booking Service; no real payment gateway is integrated.
 - Gmail delivery is optional. Blank credentials mean the notification is logged locally and acknowledged, not emailed.
 - Services use separate databases and migration histories; do not point them all at one database.
+- Airport coordinates are currently null until verified data is imported. The schema tracks coordinate provenance; see the Phase 1 contract note before considering a dataset.
+- Booking/Flight internal routes require matching HMAC secrets in the participating service `.env` files. Direct access to ports 3000 and 3001 without a signed service assertion is rejected.
 - No cloud deployment or production hardening is included in this local demo guide.

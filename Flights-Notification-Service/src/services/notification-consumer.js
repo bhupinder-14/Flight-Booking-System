@@ -1,6 +1,7 @@
 const amqplib = require("amqplib");
 const { ServerConfig, Logger, SMTP_CONFIGURED } = require("../config");
 const EmailService = require("./email-service");
+const { NotificationEvent } = require("../models");
 
 const QUEUE_NAME = "noti-queue";
 const RETRY_QUEUE_NAME = "noti-queue.retry";
@@ -75,6 +76,15 @@ function createNotificationConsumer({
   gmailEmail = ServerConfig.GMAIL_EMAIL,
   logger = Logger,
   reconnectDelayMs = RECONNECT_DELAY_MS,
+  eventStore = {
+    async hasProcessed(messageId) {
+      return Boolean(await NotificationEvent.findByPk(messageId));
+    },
+    async markProcessed(messageId, outcome) {
+      if (!messageId) return;
+      await NotificationEvent.create({ messageId, outcome, processedAt: new Date() });
+    },
+  },
 } = {}) {
   let connection;
   let channel;
@@ -166,19 +176,25 @@ function createNotificationConsumer({
       return;
     }
 
+    const messageId = message.properties?.messageId;
+    if (messageId && await eventStore.hasProcessed(messageId)) {
+      logger.info(`Duplicate notification ${messageId} acknowledged without processing again`);
+      activeChannel.ack(message);
+      return;
+    }
+
     const details = notificationDetails(notification);
     if (!smtpConfigured) {
       logger.warn(
         `NOTIFICATION LOGGED LOCALLY; EMAIL SKIPPED because SMTP credentials are not configured. No email was sent. ${JSON.stringify(details)}`
       );
+      await eventStore.markProcessed(messageId, "logged");
       activeChannel.ack(message);
       return;
     }
 
     try {
       await emailService.sendEmail(gmailEmail, notification);
-      logger.info(`SMTP email delivered. ${JSON.stringify(details)}`);
-      activeChannel.ack(message);
     } catch (error) {
       const attempts = Number(message.properties?.headers?.[RETRY_HEADER]) || 0;
       const errorInfo = errorSummary(error);
@@ -207,7 +223,11 @@ function createNotificationConsumer({
       logger.error(
         `SMTP delivery failed (${errorInfo.code}); message retained in ${DEAD_LETTER_QUEUE_NAME} and was not reported as sent. ${JSON.stringify(details)}`
       );
+      return;
     }
+    await eventStore.markProcessed(messageId, "email_sent");
+    logger.info(`SMTP email delivered. ${JSON.stringify(details)}`);
+    activeChannel.ack(message);
   }
 
   async function connectQueue() {

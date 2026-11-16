@@ -2,19 +2,7 @@ const express = require("express");
 const { ServerConfig, Queue } = require("./config");
 const apiRoutes = require("./routes");
 const CRON = require("./utils/common/cron-jobs");
-const amqplib = require("amqplib");
-
-async function connectQueue() {
-    try {
-        const connection = await amqplib.connect("amqp://localhost");
-        const channel = await connection.createChannel();
-
-        await channel.assertQueue("noti-queue");
-        channel.sendToQueue("noti-queue", Buffer.from("something to do"));
-    } catch (error) {
-        console.log(error);
-    }
-}
+const { dispatchPendingNotifications } = require("./services/notification-outbox-service");
 
 const app = express();
 
@@ -27,5 +15,14 @@ app.use("/bookingService/api", apiRoutes);
 app.listen(ServerConfig.PORT, async () => {
     console.log(`Server is listening on port ${ServerConfig.PORT}`);
     await Queue.connectQueue();
+    await dispatchPendingNotifications().catch((error) => {
+        console.error(`Notification outbox scan deferred (${error.code || "UNKNOWN"})`);
+    });
+    const outboxTimer = setInterval(() => {
+        void dispatchPendingNotifications().catch((error) => {
+            console.error(`Notification outbox scan deferred (${error.code || "UNKNOWN"})`);
+        });
+    }, 5000);
+    outboxTimer.unref?.();
     CRON();
 });

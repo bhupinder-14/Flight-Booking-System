@@ -4,6 +4,8 @@ const { AirportRepository } = require("../repositories");
 const AppError = require("../utils/errors/app-error");
 
 const airportRepository = new AirportRepository();
+const db = require("../models");
+const { QueryTypes } = require("sequelize");
 
 async function createAirport(data) {
   try {
@@ -34,6 +36,52 @@ async function getAirports() {
       StatusCodes.INTERNAL_SERVER_ERROR
     );
   }
+}
+
+async function getAirportCatalog() {
+  return db.Airport.findAll({
+    attributes: ["id", "code", "name", "address", "latitude", "longitude", "coordinateSource", "coordinateSourceRecordId", "coordinateRetrievedAt"],
+    include: [{ model: db.City, attributes: ["id", "name"], required: true }],
+    order: [["code", "ASC"]],
+  });
+}
+
+async function getReachableDestinations(departureCode) {
+  const departure = await db.Airport.findOne({ where: { code: departureCode }, attributes: ["code"] });
+  if (!departure) {
+    const error = new Error("Departure airport not found");
+    error.statusCode = StatusCodes.NOT_FOUND;
+    throw error;
+  }
+
+  const rows = await db.sequelize.query(
+    `SELECT a.id, a.code, a.name, a.latitude, a.longitude, a.coordinateSource,
+            a.coordinateSourceRecordId, a.coordinateRetrievedAt,
+            c.id AS cityId, c.name AS cityName,
+            MIN(f.departureTime) AS nextDeparture,
+            MIN(f.price) AS lowestPrice,
+            COUNT(*) AS flightCount
+       FROM Flights f
+       JOIN Airports a ON a.code = f.arrivalAirportId
+       JOIN Cities c ON c.id = a.cityId
+      WHERE f.departureAirportId = :departureCode
+        AND f.departureTime >= :now
+      GROUP BY a.id, a.code, a.name, a.latitude, a.longitude,
+               a.coordinateSource, a.coordinateSourceRecordId,
+               a.coordinateRetrievedAt, c.id, c.name
+      ORDER BY nextDeparture ASC`,
+    {
+      replacements: { departureCode, now: new Date() },
+      type: QueryTypes.SELECT,
+    }
+  );
+  return rows.map((row) => ({
+    ...row,
+    latitude: row.latitude == null ? null : Number(row.latitude),
+    longitude: row.longitude == null ? null : Number(row.longitude),
+    lowestPrice: Number(row.lowestPrice),
+    flightCount: Number(row.flightCount),
+  }));
 }
 
 async function getAirport(id) {
@@ -99,6 +147,8 @@ async function updateAirport(id, data) {
 module.exports = {
   createAirport,
   getAirports,
+  getAirportCatalog,
+  getReachableDestinations,
   getAirport,
   destroyAirport,
   updateAirport,

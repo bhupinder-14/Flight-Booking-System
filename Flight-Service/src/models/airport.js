@@ -41,6 +41,19 @@ module.exports = (sequelize, DataTypes) => {
                 type: DataTypes.INTEGER,
                 allowNull: false,
             },
+            latitude: {
+                type: DataTypes.DECIMAL(10, 7),
+                allowNull: true,
+                validate: { min: -90, max: 90 },
+            },
+            longitude: {
+                type: DataTypes.DECIMAL(10, 7),
+                allowNull: true,
+                validate: { min: -180, max: 180 },
+            },
+            coordinateSource: { type: DataTypes.STRING, allowNull: true },
+            coordinateSourceRecordId: { type: DataTypes.STRING, allowNull: true },
+            coordinateRetrievedAt: { type: DataTypes.DATE, allowNull: true },
         },
         {
             sequelize,

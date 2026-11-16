@@ -48,11 +48,17 @@ async function createFlight(req, res) {
 async function getAllFlights(req, res) {
   try {
     const flights = await FlightService.getAllFlights(req.query);
-    SuccessResponse.data = flights;
-    return res.status(StatusCodes.CREATED).json(SuccessResponse);
+    return res.status(StatusCodes.OK).json({
+      success: true,
+      message: "Flights loaded",
+      data: flights,
+      error: null,
+    });
   } catch (error) {
-    ErrorResponse.error = error;
-    return res.status(error.statusCode).json(ErrorResponse);
+    return res.status(error.statusCode || StatusCodes.INTERNAL_SERVER_ERROR).json({
+      success: false,
+      error: { code: error.statusCode ? "FLIGHT_SEARCH_FAILED" : "INTERNAL_ERROR", message: error.explanation || "Unable to search flights" },
+    });
   }
 }
 
@@ -63,11 +69,12 @@ async function getAllFlights(req, res) {
 async function getFlight(req, res) {
   try {
     const flight = await FlightService.getFlight(req.params.id);
-    SuccessResponse.data = flight;
-    return res.status(StatusCodes.OK).json(SuccessResponse);
+    return res.status(StatusCodes.OK).json({ success: true, message: "Flight loaded", data: flight, error: null });
   } catch (error) {
-    ErrorResponse.error = error;
-    return res.status(error.statusCode).json(ErrorResponse);
+    return res.status(error.statusCode || StatusCodes.INTERNAL_SERVER_ERROR).json({
+      success: false,
+      error: { code: error.statusCode ? "FLIGHT_NOT_FOUND" : "INTERNAL_ERROR", message: error.explanation || "Unable to load flight" },
+    });
   }
 }
 

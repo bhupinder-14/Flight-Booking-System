@@ -9,7 +9,7 @@ async function create(data) {
   try {
     const user = await userRepo.create(data);
     const role = await roleRepo.getRoleByName(Enums.USER_ROLES_ENUMS.CUSTOMER);
-    user.addRole(role); // addRole() is sequelize many-to-many association helper method
+    await user.addRole(role); // addRole() is sequelize many-to-many association helper method
     return user;
   } catch (error) {
     console.log(error.name);
@@ -83,6 +83,12 @@ async function isAuthenticated(token) {
   }
 }
 
+async function getUserRoles(id) {
+  const user = await userRepo.get(id);
+  const roles = await user.getRole({ attributes: ["name"] });
+  return roles.map((role) => role.name);
+}
+
 async function addRoletoUser(data) {
   try {
     const user = await userRepo.get(data.id);
@@ -93,7 +99,7 @@ async function addRoletoUser(data) {
         StatusCodes.NOT_FOUND
       );
     }
-    user.addRole(role);
+    await user.addRole(role);
     return user;
   } catch (error) {
     if (error instanceof AppError) throw error;
@@ -112,7 +118,7 @@ async function addAdminRoleToUser(id) {
     if (!role) {
       throw new AppError("Admin role not found", StatusCodes.NOT_FOUND);
     }
-    user.addRole(role);
+    await user.addRole(role);
     return user;
   } catch (error) {
     if (error instanceof AppError) throw error;
@@ -136,7 +142,7 @@ async function addFlightCompanyRoleToUser(id) {
         StatusCodes.NOT_FOUND
       );
     }
-    user.addRole(role);
+    await user.addRole(role);
     return user;
   } catch (error) {
     if (error instanceof AppError) throw error;
@@ -203,6 +209,7 @@ module.exports = {
   create,
   signin,
   isAuthenticated,
+  getUserRoles,
   addRoletoUser,
   addAdminRoleToUser,
   addFlightCompanyRoleToUser,

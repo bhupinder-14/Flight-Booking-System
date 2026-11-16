@@ -3,6 +3,8 @@ const { StatusCodes } = require("http-status-codes");
 const { ErrorResponse } = require("../utils/common");
 const AppError = require("../utils/errors/app-error");
 const { UserService } = require("../services");
+const { ServerConfig } = require("../config");
+const { signInternalAssertion } = require("../utils/internal-auth");
 
 function validateAuthRequest(req, res, next) {
   if (!req.body.email) {
@@ -31,10 +33,32 @@ async function checkAuth(req, res, next) {
     );
     if (response) {
       req.user = response; // setting the user id in the req object
+      if (req.originalUrl.startsWith("/flightsService/")) {
+        const roles = await UserService.getUserRoles(response);
+        req.gatewayAssertion = signInternalAssertion({
+          subject: response,
+          roles,
+          audience: "flight",
+          secret: ServerConfig.GATEWAY_FLIGHT_SECRET,
+        });
+      } else if (req.originalUrl.startsWith("/bookingService/")) {
+        req.gatewayAssertion = signInternalAssertion({
+          subject: response,
+          roles: [],
+          audience: "booking",
+          secret: ServerConfig.GATEWAY_BOOKING_SECRET,
+        });
+      }
       next();
     }
   } catch (error) {
-    return res.status(error.statusCode).json(error);
+    return res.status(error.statusCode || StatusCodes.SERVICE_UNAVAILABLE).json({
+      success: false,
+      error: {
+        code: error.statusCode ? "AUTHENTICATION_FAILED" : "SERVICE_AUTH_NOT_CONFIGURED",
+        message: error.explanation || "Trusted service authentication is unavailable",
+      },
+    });
   }
 }
 
@@ -42,7 +66,7 @@ async function isAdmin(req, res, next) {
   const response = await UserService.isAdmin(req.user);
   if (!response) {
     return res
-      .status(StatusCodes.UNAUTHORIZED)
+      .status(StatusCodes.FORBIDDEN)
       .json({ message: "User not authorized for this action" });
   }
   next();

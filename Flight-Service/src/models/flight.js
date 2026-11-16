@@ -21,6 +21,7 @@ module.exports = (sequelize, DataTypes) => {
         foreignKey: "arrivalAirportId",
         as: "arrivalAirport",
       });
+      this.hasMany(models.FlightReservation, { foreignKey: "flightId" });
     }
   }
   Flight.init(

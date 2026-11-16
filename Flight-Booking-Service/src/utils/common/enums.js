@@ -9,11 +9,12 @@ const BOOKING_STATUS = {
     BOOKED: "booked",
     CANCELLED: "cancelled",
     INITIATED: "initiated",
+    RESERVATION_PENDING: "reservation_pending",
     PENDING: "pending",
 };
 
 const FLIGHT_BOOKING_EXPIRATION_TIME = 5; // in mins
-const CRON_JOBS_EXECUTION_TIME = 30;
+const CRON_JOBS_EXECUTION_TIME = 1;
 
 module.exports = {
     SEAT_TYPE,

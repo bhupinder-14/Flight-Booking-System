@@ -1,7 +1,7 @@
 "use strict";
 const { Model } = require("sequelize");
 const { Enums } = require("../utils/common");
-const { BOOKED, CANCELLED, INITIATED, PENDING } = Enums.BOOKING_STATUS;
+const { BOOKED, CANCELLED, INITIATED, PENDING, RESERVATION_PENDING } = Enums.BOOKING_STATUS;
 module.exports = (sequelize, DataTypes) => {
     class Booking extends Model {
         /**
@@ -10,7 +10,11 @@ module.exports = (sequelize, DataTypes) => {
          * The `models/index` file will call this method automatically.
          */
         static associate(models) {
-            // define association here
+            this.hasMany(models.Passenger, {
+                foreignKey: "bookingId",
+                as: "passengers",
+                onDelete: "CASCADE",
+            });
         }
     }
     Booking.init(
@@ -25,7 +29,7 @@ module.exports = (sequelize, DataTypes) => {
             },
             status: {
                 type: DataTypes.ENUM,
-                values: [BOOKED, CANCELLED, INITIATED, PENDING],
+                values: [BOOKED, CANCELLED, INITIATED, PENDING, RESERVATION_PENDING],
                 defaultValue: INITIATED,
                 allowNull: false,
             },
@@ -38,6 +42,13 @@ module.exports = (sequelize, DataTypes) => {
                 type: DataTypes.INTEGER,
                 allowNull: false,
             },
+            reservationManaged: {
+                type: DataTypes.BOOLEAN,
+                allowNull: false,
+                defaultValue: false,
+            },
+            paymentIdempotencyKey: { type: DataTypes.STRING(128), allowNull: true },
+            paidAt: { type: DataTypes.DATE, allowNull: true },
         },
         {
             sequelize,

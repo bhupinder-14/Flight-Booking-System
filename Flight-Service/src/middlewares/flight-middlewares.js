@@ -86,10 +86,18 @@ function validateCreateRequest(req, res, next) {
 }
 
 function validateUpdateSeatsRequest(req, res, next) {
-    if (!req.body.seats) {
+    if (!Number.isSafeInteger(Number(req.body.seats)) || Number(req.body.seats) <= 0) {
         ErrorResponse.message = "Something went wrong while creating flight";
         ErrorResponse.error = new AppError(
             ["seats not found in the incoming request in the correct form"],
+            StatusCodes.BAD_REQUEST
+        );
+        return res.status(StatusCodes.BAD_REQUEST).json(ErrorResponse);
+    }
+    if (req.body.dec !== undefined && ![0, 1].includes(Number(req.body.dec))) {
+        ErrorResponse.message = "Something went wrong while updating flight seats";
+        ErrorResponse.error = new AppError(
+            ["dec must be 1 to decrement or 0 to increment"],
             StatusCodes.BAD_REQUEST
         );
         return res.status(StatusCodes.BAD_REQUEST).json(ErrorResponse);

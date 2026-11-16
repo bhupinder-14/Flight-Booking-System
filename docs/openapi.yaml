@@ -1,0 +1,464 @@
+openapi: 3.0.3
+info:
+  title: Flight Booking System API
+  version: 1.0.0-phase1
+  description: >-
+    Gateway-facing contract for the existing four-service system after Phase 1
+    backend remediation. Payment is simulated. All paths are rooted at the
+    API Gateway, not at individual downstream service ports.
+servers:
+  - url: http://localhost:3002
+    description: Local API Gateway
+tags:
+  - name: Authentication
+  - name: Airports
+  - name: Flights
+  - name: Bookings
+  - name: Administration
+security:
+  - accessToken: []
+paths:
+  /api/v1/user/signup:
+    post:
+      tags: [Authentication]
+      security: []
+      summary: Create a customer account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, minLength: 3, maxLength: 50, writeOnly: true }
+      responses:
+        '201':
+          description: Customer created; response deliberately excludes password/hash.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SuccessUser' }
+        '400': { $ref: '#/components/responses/ApiError' }
+        '500': { $ref: '#/components/responses/ApiError' }
+  /api/v1/user/signin:
+    post:
+      tags: [Authentication]
+      security: []
+      summary: Sign in and receive an API token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, writeOnly: true }
+      responses:
+        '201':
+          description: Token is returned as data and must be sent in x-access-token.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: { type: boolean, example: true }
+                  message: { type: string }
+                  data: { type: string, description: JWT; do not log or put in a URL. }
+                  error: { nullable: true }
+        '400': { $ref: '#/components/responses/ApiError' }
+        '404': { $ref: '#/components/responses/ApiError' }
+  /flightsService/api/v1/airports/catalog:
+    get:
+      tags: [Airports]
+      summary: List airports with city labels and coordinate provenance
+      responses:
+        '200':
+          description: Coordinates remain null until verified data is imported.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/AirportCatalogItem' }
+        '401': { $ref: '#/components/responses/ApiError' }
+  /flightsService/api/v1/airports/{code}/destinations:
+    get:
+      tags: [Airports]
+      summary: List actual future destinations reachable from an airport
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string, minLength: 3, maxLength: 3 }
+      responses:
+        '200':
+          description: One row per destination with at least one future Flight record.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/ReachableDestination' }
+        '404': { $ref: '#/components/responses/ApiError' }
+        '401': { $ref: '#/components/responses/ApiError' }
+  /flightsService/api/v1/flights:
+    get:
+      tags: [Flights]
+      summary: Search flights
+      description: GET returns 200 after Phase 1 (previously returned 201).
+      parameters:
+        - name: trips
+          in: query
+          description: Exact departure-arrival pair, formatted FROM-TO airport codes.
+          schema: { type: string, example: MUM-DEL }
+        - name: price
+          in: query
+          description: Inclusive price range min-max; max may be omitted by existing code.
+          schema: { type: string, example: 1000-5000 }
+        - name: travellers
+          in: query
+          description: Minimum remaining totalSeats required.
+          schema: { type: integer, minimum: 1 }
+        - name: tripDate
+          in: query
+          description: Departure-day filter in the existing service's local date semantics.
+          schema: { type: string, format: date }
+        - name: sort
+          in: query
+          description: Comma-separated field_DIRECTION entries, e.g. price_DESC,departureTime_ASC.
+          schema: { type: string }
+      responses:
+        '200':
+          description: Search results with joined airplane and departure/arrival airport/city data.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - type: object
+                    properties:
+                      data: { type: array, items: { type: object } }
+        '400': { $ref: '#/components/responses/ApiError' }
+        '401': { $ref: '#/components/responses/ApiError' }
+  /flightsService/api/v1/flights/{id}:
+    get:
+      tags: [Flights]
+      summary: Retrieve one flight
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        '200':
+          description: Flight record.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SuccessObject' }
+        '404': { $ref: '#/components/responses/ApiError' }
+        '401': { $ref: '#/components/responses/ApiError' }
+  /bookingService/api/v1/bookings:
+    get:
+      tags: [Bookings]
+      summary: List the authenticated user's bookings
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+      responses:
+        '200':
+          description: Owner-scoped page of safe booking DTOs.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BookingPageResponse' }
+        '401': { $ref: '#/components/responses/ApiError' }
+    post:
+      tags: [Bookings]
+      summary: Reserve seats and create an unpaid booking
+      description: >-
+        Returns 201 after reservation succeeds. passengers must contain exactly
+        noofSeats names. userId is deprecated; if sent it must equal the token
+        owner. The server derives ownership from the authenticated identity.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [flightId, noofSeats, passengers]
+              properties:
+                flightId: { type: integer, minimum: 1 }
+                noofSeats: { type: integer, minimum: 1 }
+                userId:
+                  type: integer
+                  deprecated: true
+                  description: Optional compatibility field; mismatch is rejected with 403.
+                passengers:
+                  type: array
+                  minItems: 1
+                  items: { $ref: '#/components/schemas/PassengerInput' }
+      responses:
+        '201':
+          description: Booking and seat reservation created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BookingResponse' }
+        '400': { $ref: '#/components/responses/ApiError' }
+        '403': { $ref: '#/components/responses/ApiError' }
+        '409': { $ref: '#/components/responses/ApiError' }
+        '503': { $ref: '#/components/responses/ApiError' }
+  /bookingService/api/v1/bookings/{id}:
+    get:
+      tags: [Bookings]
+      summary: Retrieve one booking owned by the authenticated user
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        '200':
+          description: Safe booking fields, passenger names, and available flight summary.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BookingResponse' }
+        '404': { $ref: '#/components/responses/ApiError' }
+        '401': { $ref: '#/components/responses/ApiError' }
+  /bookingService/api/v1/bookings/{id}/cancel:
+    post:
+      tags: [Bookings]
+      summary: Cancel an unpaid booking owned by the authenticated user
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        '200':
+          description: Booking cancelled and inventory release recorded.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BookingResponse' }
+        '404': { $ref: '#/components/responses/ApiError' }
+        '409': { $ref: '#/components/responses/ApiError' }
+  /bookingService/api/v1/bookings/payments:
+    post:
+      tags: [Bookings]
+      summary: Complete the simulated payment for an owned booking
+      description: No real payment provider is called. Replaying the same successful key returns the stored success without a second outbox event.
+      parameters:
+        - name: x-idempotency-key
+          in: header
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [bookingId, totalCost]
+              properties:
+                bookingId: { type: integer, minimum: 1 }
+                totalCost: { type: integer, minimum: 0 }
+                userId: { type: integer, deprecated: true, description: Optional compatibility field; mismatch is rejected with 403. }
+      responses:
+        '200':
+          description: Simulated payment result with updated booking and notification outbox status.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessEnvelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [status, idempotent, booking, notificationStatus]
+                        properties:
+                          status: { type: string, enum: [succeeded] }
+                          idempotent: { type: boolean }
+                          booking: { $ref: '#/components/schemas/Booking' }
+                          notificationStatus: { type: string, enum: [queued, pending, unknown] }
+        '400': { $ref: '#/components/responses/ApiError' }
+        '403': { $ref: '#/components/responses/ApiError' }
+        '404': { $ref: '#/components/responses/ApiError' }
+        '409': { $ref: '#/components/responses/ApiError' }
+        '503': { $ref: '#/components/responses/ApiError' }
+  /api/v1/user/role:
+    post:
+      tags: [Administration]
+      summary: Assign a role to a user
+      description: Requires an administrator token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, role]
+              properties:
+                id: { type: integer }
+                role: { type: string, enum: [admin, customer, flight_company] }
+      responses:
+        '201': { description: Role assigned; safe user DTO returned. }
+        '401': { $ref: '#/components/responses/ApiError' }
+        '403': { $ref: '#/components/responses/ApiError' }
+components:
+  securitySchemes:
+    accessToken:
+      type: apiKey
+      in: header
+      name: x-access-token
+  schemas:
+    SuccessEnvelope:
+      type: object
+      required: [success, message, data, error]
+      properties:
+        success: { type: boolean, example: true }
+        message: { type: string }
+        data: {}
+        error: { nullable: true }
+    SuccessObject:
+      allOf:
+        - $ref: '#/components/schemas/SuccessEnvelope'
+    SuccessUser:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, example: true }
+        message: { type: string }
+        data: { $ref: '#/components/schemas/PublicUser' }
+        error: { nullable: true }
+    PublicUser:
+      type: object
+      required: [id, email]
+      properties:
+        id: { type: integer }
+        email: { type: string, format: email }
+        createdAt: { type: string, format: date-time, nullable: true }
+        updatedAt: { type: string, format: date-time, nullable: true }
+    AirportCatalogItem:
+      type: object
+      required: [id, code, name, city, coordinates, coordinateProvenance]
+      properties:
+        id: { type: integer }
+        code: { type: string }
+        name: { type: string }
+        address: { type: string, nullable: true }
+        city:
+          type: object
+          nullable: true
+          properties:
+            id: { type: integer }
+            name: { type: string }
+        coordinates:
+          type: object
+          nullable: true
+          properties:
+            latitude: { type: number, minimum: -90, maximum: 90 }
+            longitude: { type: number, minimum: -180, maximum: 180 }
+        coordinateProvenance:
+          type: object
+          nullable: true
+          properties:
+            source: { type: string }
+            recordId: { type: string, nullable: true }
+            retrievedAt: { type: string, format: date-time, nullable: true }
+    ReachableDestination:
+      type: object
+      properties:
+        id: { type: integer }
+        code: { type: string }
+        name: { type: string }
+        latitude: { type: number, nullable: true }
+        longitude: { type: number, nullable: true }
+        coordinateSource: { type: string, nullable: true }
+        coordinateSourceRecordId: { type: string, nullable: true }
+        coordinateRetrievedAt: { type: string, format: date-time, nullable: true }
+        cityId: { type: integer }
+        cityName: { type: string }
+        nextDeparture: { type: string, format: date-time }
+        lowestPrice: { type: integer }
+        flightCount: { type: integer }
+    PassengerInput:
+      type: object
+      required: [fullName]
+      properties:
+        fullName: { type: string, minLength: 1, maxLength: 150 }
+    Passenger:
+      allOf:
+        - $ref: '#/components/schemas/PassengerInput'
+        - type: object
+          properties:
+            id: { type: integer }
+    Booking:
+      type: object
+      required: [id, userId, flightId, status, noofSeats, totalCost, passengers, flight]
+      properties:
+        id: { type: integer }
+        userId: { type: integer }
+        flightId: { type: integer }
+        status: { type: string, enum: [reservation_pending, initiated, pending, booked, cancelled] }
+        noofSeats: { type: integer }
+        totalCost: { type: integer }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        paidAt: { type: string, format: date-time, nullable: true }
+        passengers: { type: array, items: { $ref: '#/components/schemas/Passenger' } }
+        flight:
+          type: object
+          nullable: true
+          description: Null if Flight Service is unavailable during read.
+          properties:
+            id: { type: integer }
+            flightNumber: { type: string }
+            departureAirportId: { type: string }
+            arrivalAirportId: { type: string }
+            departureTime: { type: string, format: date-time }
+            arrivalTime: { type: string, format: date-time }
+            price: { type: integer }
+            boardingGate: { type: string, nullable: true }
+    BookingResponse:
+      type: object
+      properties:
+        success: { type: boolean, example: true }
+        message: { type: string }
+        data: { $ref: '#/components/schemas/Booking' }
+        error: { nullable: true }
+    BookingPageResponse:
+      type: object
+      properties:
+        success: { type: boolean, example: true }
+        message: { type: string }
+        data:
+          type: object
+          properties:
+            items: { type: array, items: { $ref: '#/components/schemas/Booking' } }
+            pagination:
+              type: object
+              properties:
+                page: { type: integer }
+                limit: { type: integer }
+                total: { type: integer }
+                totalPages: { type: integer }
+        error: { nullable: true }
+    ApiError:
+      type: object
+      required: [success, error]
+      properties:
+        success: { type: boolean, example: false }
+        message: { type: string, nullable: true }
+        error:
+          type: object
+          properties:
+            code: { type: string }
+            message: { type: string }
+  responses:
+    ApiError:
+      description: Stable error envelope for Phase 1 booking/search endpoints.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApiError' }

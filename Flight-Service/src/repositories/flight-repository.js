@@ -1,8 +1,10 @@
 const { Sequelize } = require("sequelize");
 const CrudRepository = require("./crud-repository");
 const { Flight, Airplane, Airport, City } = require("../models");
-const { addRowLockOnFlights } = require("./queries");
 const db = require("../models");
+const { QueryTypes } = require("sequelize");
+const AppError = require("../utils/errors/app-error");
+const { StatusCodes } = require("http-status-codes");
 
 class FlightRepository extends CrudRepository {
     constructor() {
@@ -57,27 +59,30 @@ class FlightRepository extends CrudRepository {
     }
 
     async updateRemainingSeats(flightId, seats, dec = true) {
+        if (!Number.isSafeInteger(Number(seats)) || Number(seats) <= 0) {
+            throw new AppError("seats must be a positive integer", StatusCodes.BAD_REQUEST);
+        }
         const transaction = await db.sequelize.transaction();
         try {
-            await db.sequelize.query(addRowLockOnFlights(flightId));
-            const flight = await Flight.findByPk(flightId);
-            if (+dec) {
-                await flight.decrement(
-                    "totalSeats",
-                    { by: seats },
-                    { transaction: transaction }
-                );
-            } else {
-                await flight.increment(
-                    "totalSeats",
-                    { by: seats },
-                    { transaction: transaction }
-                );
+            const whereClause = +dec
+                ? "id = :flightId AND totalSeats >= :seats"
+                : "id = :flightId";
+            const statement = `UPDATE Flights SET totalSeats = ${+dec ? "totalSeats - :seats" : "totalSeats + :seats"}, updatedAt = CURRENT_TIMESTAMP WHERE ${whereClause}`;
+            const affected = await db.sequelize.query(statement, {
+                replacements: { flightId: Number(flightId), seats: Number(seats) },
+                transaction,
+                type: QueryTypes.BULKUPDATE,
+            });
+            if (affected !== 1) {
+                const flight = await Flight.findByPk(flightId, { transaction });
+                if (!flight) throw new AppError("Flight not found", StatusCodes.NOT_FOUND);
+                throw new AppError("Not enough seats available", StatusCodes.CONFLICT);
             }
+            const flight = await Flight.findByPk(flightId, { transaction });
             await transaction.commit();
             return flight;
         } catch (error) {
-            await transaction.rollback();
+            if (!transaction.finished) await transaction.rollback();
             throw error;
         }
     }

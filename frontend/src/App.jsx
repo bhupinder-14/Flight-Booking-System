@@ -1,9 +1,9 @@
 import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowLeft, ArrowRight, ArrowUpRight, Check,
+  ArrowLeft, ArrowRight, Check,
   CircleHelp, CreditCard,
-  Globe2, LockKeyhole, Menu, Plane,
-  ShieldCheck, Sparkles, UserRound, Users, X
+  LockKeyhole, Plane,
+  ShieldCheck, Sparkles, Users
 } from "lucide-react";
 import GlobeFallback from "./components/GlobeFallback.jsx";
 import MyTrips from "./components/MyTrips.jsx";
@@ -24,8 +24,23 @@ import {
   isPayableBooking as isResumableBooking,
 } from "./my-trips/trips-controller.js";
 
-const GlobeStage = lazy(() => import("./components/GlobeStage.jsx"));
-const AirportSelectionPanel = lazy(() => import("./components/AirportSelectionPanel.jsx"));
+
+import AirportSelectionPanel from "./components/AirportSelectionPanel.jsx";
+import { AuthModal, Header } from "./components/Navigation.jsx";
+import { normalizeAirport } from "./routes.js";
+
+const InteractiveGlobe = lazy(() => import("./components/GlobeStage.jsx"));
+
+function GlobeStage(props) {
+  const [query] = useState(() => window.matchMedia("(max-width: 800px)"));
+  const [compact, setCompact] = useState(query.matches);
+  useEffect(() => {
+    const update = () => setCompact(query.matches);
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, [query]);
+  return compact ? <GlobeFallback /> : <InteractiveGlobe {...props} />;
+}
 
 const STORAGE = {
   token: "aether_token",
@@ -73,7 +88,36 @@ function App() {
   const [authMode, setAuthMode] = useState("signin");
   const [authError, setAuthError] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
-  const [mobileMenu, setMobileMenu] = useState(false);
+  const discoveryVersion = useRef(0);
+  const [afterAuth, setAfterAuth] = useState("home");
+
+  function openAuth(mode = "signin", next = "home") {
+    setAfterAuth(next);
+    setAuthMode(mode);
+    setAuthError("");
+    setAuthOpen(true);
+  }
+
+  function invalidateSearch() {
+    discoveryVersion.current++;
+    setSearchBusy(false);
+    setHasSearched(false);
+    setFlights([]);
+    setSearchError("");
+    setAirportSearch("");
+  }
+
+  function changeAirport(departure) {
+    invalidateSearch();
+    setToCode("");
+    setSelectionState(departure ? "chooseDeparture" : "chooseDestination");
+    if (departure) {
+      setFromCode("");
+      setDestinationsLoading(false);
+      setDestinationError("");
+      setReachableDestinations([]);
+    }
+  }
 
   const [fromCode, setFromCode] = useState("");
   const [toCode, setToCode] = useState("");
@@ -120,20 +164,25 @@ function App() {
     if (!activeToken) return;
     setAirportsLoading(true);
     setAirportError("");
+    const version = ++discoveryVersion.current;
     try {
       const result = await api("/flightsService/api/v1/airports/catalog", { token: activeToken });
+      if (version !== discoveryVersion.current) return;
       const list = Array.isArray(result) ? result.map(normalizeAirport) : [];
       setAirports(list);
       setSearchError("");
     } catch (error) {
+      if (version !== discoveryVersion.current) return;
+      if (error.status === 401) return handleAuthExpired();
       setAirportError(`Could not load the airport catalogue: ${error.message}`);
     } finally {
-      setAirportsLoading(false);
+      if (version === discoveryVersion.current) setAirportsLoading(false);
     }
   }
 
   async function chooseDeparture(airport) {
     if (!airport?.code || !token) return;
+    invalidateSearch();
     setFromCode(airport.code);
     setToCode("");
     setSelectionState("chooseDestination");
@@ -141,18 +190,23 @@ function App() {
     setDestinationError("");
     setAirportSearch("");
     setDestinationsLoading(true);
+    const version = ++discoveryVersion.current;
     try {
       const result = await api(`/flightsService/api/v1/airports/${encodeURIComponent(airport.code)}/destinations`, { token });
+      if (version !== discoveryVersion.current) return;
       setReachableDestinations(Array.isArray(result) ? result.map(normalizeAirport) : []);
     } catch (error) {
+      if (version !== discoveryVersion.current) return;
+      if (error.status === 401) return handleAuthExpired();
       setDestinationError(`Could not load reachable destinations: ${error.message}`);
     } finally {
-      setDestinationsLoading(false);
+      if (version === discoveryVersion.current) setDestinationsLoading(false);
     }
   }
 
   function chooseDestination(airport) {
     if (!airport?.code || !reachableDestinations.some((destination) => destination.code === airport.code)) return;
+    invalidateSearch();
     setToCode(airport.code);
     setSelectionState("routeSelected");
     setAirportSearch("");
@@ -177,7 +231,10 @@ function App() {
     setAuthOpen(false);
     setAuthError("");
     setAuthBusy(false);
-    setMobileMenu(false);
+    discoveryVersion.current++;
+    setDepartDate("");
+    setTravellers(1);
+    setSort("price_ASC");
     setAirports([]);
     setAirportsLoading(false);
     setAirportError("");
@@ -215,6 +272,7 @@ function App() {
 
   function handleAuthExpired() {
     clearAccountState();
+    setAfterAuth("home");
     setAuthMode("signin");
     setAuthError("Your session has expired. Sign in again to view your bookings.");
     setAuthOpen(true);
@@ -243,7 +301,8 @@ function App() {
       localStorage.setItem(STORAGE.email, nextEmail);
       setAuthOpen(false);
       setSearchError("");
-      await loadAirports(jwt);
+      setPage(afterAuth);
+      loadAirports(jwt);
       setAuthError("");
     } catch (error) {
       setAuthError(error.message || "Unable to authenticate.");
@@ -272,6 +331,7 @@ function App() {
     setSearchBusy(true);
     setHasSearched(true);
     setFlights([]);
+    const version = ++discoveryVersion.current;
     try {
       const params = new URLSearchParams({
         trips: `${fromCode}-${toCode}`,
@@ -280,15 +340,19 @@ function App() {
       });
       if (departDate) params.set("tripDate", departDate);
       const result = await api(`/flightsService/api/v1/flights?${params.toString()}`, { token });
+      if (version !== discoveryVersion.current) return;
       const foundFlights = Array.isArray(result) ? result : [];
       setFlights(foundFlights);
       setPriceCeiling(Math.max(30000, ...foundFlights.map((flight) => Number(flight.price) || 0)));
       setPage("home");
       setTimeout(() => document.getElementById("flight-results")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
     } catch (error) {
+      if (version !== discoveryVersion.current) return;
+      if (error.status === 401) return handleAuthExpired();
+      setHasSearched(false);
       setSearchError(error.message || "Flight search failed.");
     } finally {
-      setSearchBusy(false);
+      if (version === discoveryVersion.current) setSearchBusy(false);
     }
   }
 
@@ -553,7 +617,7 @@ function App() {
   }
 
   const selectedFrom = airports.find((airport) => airport.code === fromCode);
-  const selectedTo = airports.find((airport) => airport.code === toCode);
+  const selectedTo = reachableDestinations.find((airport) => airport.code === toCode);
   const checkoutLocked = bookingBusy || paymentBusy;
   const detailsLocked = checkoutLocked || (creationStatus !== "idle" && creationStatus !== "clear");
   const confirmedBooking = confirmation?.booking || null;
@@ -575,100 +639,60 @@ function App() {
 
   return (
     <div className="min-h-screen bg-[#f7f7f4] text-ink">
-      <header className={`site-header ${page === "home" ? "site-header-dark" : ""}`}>
-        <div className="nav-shell">
-          <button className="brand" onClick={resetToSearch} aria-label="AERO home" disabled={checkoutLocked}>
-            <span className="brand-mark"><Plane size={17} strokeWidth={1.8} /></span>
-            <span>AERO<span className="brand-sub">A WORLD OF POSSIBILITY</span></span>
-          </button>
-          <nav className={`main-nav ${mobileMenu ? "nav-open" : ""}`}>
-            <button className={page === "home" ? "nav-link active" : "nav-link"} disabled={checkoutLocked} onClick={() => { resetToSearch(); setMobileMenu(false); }}>Explore</button>
-            <button className={page === "trips" ? "nav-link active" : "nav-link"} disabled={checkoutLocked} onClick={() => { setPage("trips"); setMobileMenu(false); }}>My trips</button>
-            <a className="nav-link" href="#footer" onClick={() => setMobileMenu(false)}>Our promise</a>
-          </nav>
-          <div className="nav-actions">
-            {token ? (
-              <div className="account-menu">
-                <span className="account-avatar"><UserRound size={16} /></span>
-                <span className="account-email">{email}</span>
-                <button className="text-button" onClick={signOut} disabled={checkoutLocked}>Sign out</button>
-              </div>
-            ) : (
-              <button className="signin-link" onClick={() => { setAuthMode("signin"); setAuthOpen(true); }}>
-                Sign in <ArrowUpRight size={15} />
-              </button>
-            )}
-          </div>
-          <button className="mobile-menu-button" onClick={() => setMobileMenu((value) => !value)} aria-label="Toggle menu">
-            {mobileMenu ? <X /> : <Menu />}
-          </button>
-        </div>
-      </header>
+      <Header page={page} email={email} signedIn={Boolean(token)} locked={checkoutLocked || searchBusy}
+        onExplore={resetToSearch} onTrips={() => token ? setPage("trips") : openAuth("signin", "trips")}
+        onSignIn={() => openAuth()} onSignOut={signOut} />
 
       {page === "home" && (
         <>
           <main>
-            <section className="aero-discovery" id="search">
-              <div className="aero-discovery-shell">
-                <div className="aero-intro">
-                  <span className="aero-eyebrow"><i /> FLIGHT DISCOVERY, REIMAGINED</span>
-                  <h1>The world is<br /><em>within reach.</em></h1>
-                  <p>Choose a point of departure. Follow the possibilities from there.</p>
-                </div>
-                <div className="aero-experience-grid">
-                  <Suspense fallback={<div className="airport-panel-loading" aria-label="Loading airport selection"><span className="loading-orbit"><Globe2 size={18} /></span></div>}>
-                    <AirportSelectionPanel
-                      token={token}
-                      airports={airports}
-                      airportsLoading={airportsLoading}
-                      airportError={airportError}
-                      reachableDestinations={reachableDestinations}
-                      destinationsLoading={destinationsLoading}
-                      destinationError={destinationError}
-                      fromCode={fromCode}
-                      toCode={toCode}
-                      airportSearch={airportSearch}
-                      setAirportSearch={setAirportSearch}
-                      selectionState={selectionState}
-                      onChooseDeparture={chooseDeparture}
-                      onChooseDestination={chooseDestination}
-                      onChangeDeparture={() => { setSelectionState("chooseDeparture"); setToCode(""); setReachableDestinations([]); }}
-                      onChangeDestination={() => setSelectionState("chooseDestination")}
-                      onRetryAirports={() => loadAirports()}
-                      onRetryDestinations={() => { const selected = airports.find((airport) => airport.code === fromCode); if (selected) chooseDeparture(selected); }}
-                      onSignIn={() => { setAuthMode("signin"); setAuthOpen(true); }}
-                      departDate={departDate}
-                      setDepartDate={setDepartDate}
-                      today={today}
-                      travellers={travellers}
-                      setTravellers={setTravellers}
-                      searchBusy={searchBusy}
-                      searchError={searchError}
-                      onSearch={searchFlights}
-                    />
-                  </Suspense>
-                  <div className="globe-composition">
-                    <div className="globe-stage-frame">
-                      <GlobeErrorBoundary>
-                        <Suspense fallback={<GlobeFallback reason="Loading the interactive globe renderer…" />}>
-                          <GlobeStage
-                            airports={airports}
-                            reachableDestinations={reachableDestinations}
-                            departureCode={fromCode}
-                            destinationCode={toCode}
-                            selectionState={selectionState}
-                            onAirportSelect={(airport) => {
-                              if (selectionState === "chooseDeparture") chooseDeparture(airport);
-                              else if (reachableDestinations.some((destination) => destination.code === airport.code)) chooseDestination(airport);
-                            }}
-                          />
-                        </Suspense>
-                      </GlobeErrorBoundary>
-                    </div>
-                    <div className="globe-instruction"><span>01</span> DRAG TO EXPLORE <i /> SCROLL TO ZOOM</div>
-                    <div className="globe-caption">A living atlas for the journeys ahead</div>
-                    {airports.length > 0 && <div className="globe-coordinate-note">Only airports with sourced coordinates appear on the globe.</div>}
-                  </div>
+            <section className="atlas" id="search">
+              <div className="scene">
+                <AirportSelectionPanel
+                  token={token}
+                  airports={airports}
+                  airportsLoading={airportsLoading}
+                  airportError={airportError}
+                  reachableDestinations={reachableDestinations}
+                  destinationsLoading={destinationsLoading}
+                  destinationError={destinationError}
+                  fromCode={fromCode}
+                  toCode={toCode}
+                  airportSearch={airportSearch}
+                  setAirportSearch={setAirportSearch}
+                  selectionState={selectionState}
+                  onChooseDeparture={chooseDeparture}
+                  onChooseDestination={chooseDestination}
+                  onChangeDeparture={() => changeAirport(true)}
+                  onChangeDestination={() => changeAirport(false)}
+                  onRetryAirports={() => loadAirports()}
+                  onRetryDestinations={() => { const selected = airports.find((airport) => airport.code === fromCode); if (selected) chooseDeparture(selected); }}
+                  onSignIn={openAuth}
+                  departDate={departDate}
+                  setDepartDate={(value) => { invalidateSearch(); setDepartDate(value); }}
+                  today={today}
+                  travellers={travellers}
+                  setTravellers={(value) => { invalidateSearch(); setTravellers(value); }}
+                  searchBusy={searchBusy}
+                  searchError={searchError}
+                  onSearch={searchFlights}
+                />
+                <div className="earth">
+                  <GlobeErrorBoundary>
+                    <Suspense fallback={<GlobeFallback reason="Loading the interactive globe renderer…" />}>
+                      <GlobeStage
+                        airports={airports}
+                        reachableDestinations={reachableDestinations}
+                        departureCode={fromCode}
+                        destinationCode={toCode}
+                        onAirportSelect={(airport) => {
+                          if (selectionState === "chooseDeparture") chooseDeparture(airport);
+                          else if (selectionState === "chooseDestination" && reachableDestinations.some((destination) => destination.code === airport.code)) chooseDestination(airport);
+                        }}
+                      />
+                    </Suspense>
+                  </GlobeErrorBoundary>
+                  <a className="credit" href="https://svs.gsfc.nasa.gov/2915" target="_blank" rel="noreferrer">Blue Marble · NASA / GSFC ↗</a>
                 </div>
               </div>
             </section>
@@ -677,7 +701,7 @@ function App() {
               <section className="results-section content-shell" id="flight-results">
                 <div className="results-top">
                   <div><span className="section-kicker">THE POSSIBILITIES</span><h2>Your flights, thoughtfully found.</h2>
-                    <p>{selectedFrom?.City?.name || selectedFrom?.name || fromCode} to {selectedTo?.City?.name || selectedTo?.name || toCode} · {departDate ? dateLabel(departDate) : "All dates"}</p>
+                    <p>{selectedFrom?.cityName || selectedFrom?.name || fromCode} to {selectedTo?.cityName || selectedTo?.name || toCode} · {departDate ? dateLabel(departDate) : "All dates"}</p>
                   </div>
                   <div className="result-controls">
                     <label className="sort-control">Sort by
@@ -837,7 +861,6 @@ function App() {
         />
       )}
 
-      <Footer />
       {authOpen && <AuthModal mode={authMode} setMode={(mode) => { setAuthMode(mode); setAuthError(""); }} error={authError} busy={authBusy} onClose={() => setAuthOpen(false)} onSubmit={handleAuth} />}
     </div>
   );
@@ -881,57 +904,12 @@ function FlightCard({ flight, onChoose }) {
   );
 }
 
-function AuthModal({ mode, setMode, error, busy, onClose, onSubmit }) {
-  return (
-    <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div className="auth-modal">
-        <button className="modal-close" onClick={onClose} aria-label="Close"><X size={19} /></button>
-        <div className="auth-brand"><span className="brand-mark"><Plane size={16} /></span><span>AERO</span></div>
-        <span className="section-kicker">{mode === "signin" ? "WELCOME BACK" : "A NEW WAY TO GO"}</span>
-        <h2>{mode === "signin" ? "Your next journey awaits." : "Let's get you going."}</h2>
-        <p>{mode === "signin" ? "Sign in to access the live flight inventory." : "Create an account to begin exploring flights."}</p>
-        <form onSubmit={onSubmit}>
-          <label className="form-label">Email address<input className="text-input" type="email" name="email" autoComplete="email" placeholder="you@example.com" required /></label>
-          <label className="form-label">Password<input className="text-input" type="password" name="password" minLength="4" autoComplete={mode === "signin" ? "current-password" : "new-password"} placeholder="Enter your password" required /></label>
-          {error && <div className="inline-alert">{error}</div>}
-          <button className="primary-button full-button" disabled={busy}>{busy ? "Please wait…" : mode === "signin" ? "Sign in securely" : "Create account"} <ArrowRight size={16} /></button>
-        </form>
-        <div className="auth-switch">{mode === "signin" ? "New to AERO?" : "Already have an account?"} <button onClick={() => setMode(mode === "signin" ? "signup" : "signin")}>{mode === "signin" ? "Create an account" : "Sign in"}</button></div>
-        <div className="auth-security"><LockKeyhole size={13} /> Your credentials are sent directly to your local API Gateway.</div>
-      </div>
-    </div>
-  );
-}
-
 function LoadingState({ label, detail = "Checking the connected Flight Service inventory." }) {
   return <div className="loading-state" role="status"><span className="loading-orbit"><Plane size={19} /></span><strong>{label}</strong><p>{detail}</p></div>;
 }
 
-function Footer() {
-  return <footer className="site-footer" id="footer">
-      <div className="footer-shell"><div className="footer-brand"><div className="brand"><span className="brand-mark"><Plane size={17} /></span><span>AERO<span className="brand-sub">A WORLD OF POSSIBILITY</span></span></div><p>For the love of getting there.</p></div>
-      <div className="footer-right"><span>MADE FOR MEANINGFUL MILES</span><span>DEMO EXPERIENCE · LOCAL FLIGHT INVENTORY</span></div>
-    </div>
-  </footer>;
-}
-
 function InfoIcon() {
   return <CircleHelp size={17} />;
-}
-
-function normalizeAirport(airport) {
-  const latitude = airport.coordinates?.latitude ?? airport.latitude;
-  const longitude = airport.coordinates?.longitude ?? airport.longitude;
-  return {
-    ...airport,
-    cityName: airport.city?.name || airport.cityName || airport.City?.name || "",
-    coordinates: latitude == null || longitude == null ? null : { latitude: Number(latitude), longitude: Number(longitude) },
-    coordinateProvenance: airport.coordinateProvenance || (airport.coordinateSource ? {
-      source: airport.coordinateSource,
-      recordId: airport.coordinateSourceRecordId,
-      retrievedAt: airport.coordinateRetrievedAt,
-    } : null),
-  };
 }
 
 export default App;

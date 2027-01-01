@@ -1,17 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { verified, routeArcs } from "../routes.js";
 import Globe from "react-globe.gl";
 import earthTexture from "../assets/earth-blue-marble.png";
 import GlobeFallback from "./GlobeFallback.jsx";
 
 const GLOBE_READY_TIMEOUT_MS = 12000;
-
-function hasVerifiedCoordinates(airport) {
-  const latitude = Number(airport.coordinates?.latitude);
-  const longitude = Number(airport.coordinates?.longitude);
-  return Boolean(airport.coordinateProvenance?.source)
-    && Number.isFinite(latitude) && latitude >= -90 && latitude <= 90
-    && Number.isFinite(longitude) && longitude >= -180 && longitude <= 180;
-}
 
 function supportsWebGL() {
   try {
@@ -37,7 +30,7 @@ function useReducedMotion() {
   return reducedMotion;
 }
 
-export default function GlobeStage({ airports = [], reachableDestinations = [], departureCode = "", destinationCode = "", selectionState = "chooseDeparture", onAirportSelect }) {
+export default function GlobeStage({ airports = [], reachableDestinations = [], departureCode = "", destinationCode = "", onAirportSelect }) {
   const globeRef = useRef(null);
   const stageRef = useRef(null);
   const [dimensions, setDimensions] = useState({ width: 0, height: 0 });
@@ -86,7 +79,7 @@ export default function GlobeStage({ airports = [], reachableDestinations = [], 
     }
     window.addEventListener("resize", resize);
     return () => window.removeEventListener("resize", resize);
-  }, []);
+  }, [retryCount]);
 
   useEffect(() => {
     if (webglAvailable === false) {
@@ -108,7 +101,9 @@ export default function GlobeStage({ airports = [], reachableDestinations = [], 
     return () => window.clearTimeout(timeout);
   }, [displayState, retryCount]);
 
-  const points = useMemo(() => airports.filter(hasVerifiedCoordinates).map((airport) => ({
+  const departure = airports.find((airport) => airport.code === departureCode);
+  const destination = reachableDestinations.find((airport) => airport.code === destinationCode);
+  const points = useMemo(() => (departure ? [departure, ...(destination ? [destination] : reachableDestinations)] : airports).filter(verified).map((airport) => ({
     ...airport,
     lat: Number(airport.coordinates.latitude),
     lng: Number(airport.coordinates.longitude),
@@ -116,56 +111,43 @@ export default function GlobeStage({ airports = [], reachableDestinations = [], 
     isDestination: airport.code === destinationCode,
     isReachable: reachableDestinations.some((destination) => destination.code === airport.code),
     label: `${airport.code} · ${airport.cityName || airport.city?.name || airport.name}`,
-  })), [airports, reachableDestinations, departureCode, destinationCode]);
+  })), [airports, departure, destination, reachableDestinations, departureCode, destinationCode]);
 
-  const arcs = useMemo(() => {
-    const departure = airports.find((airport) => airport.code === departureCode);
-    if (!departure || !hasVerifiedCoordinates(departure)) return [];
-    return reachableDestinations.filter(hasVerifiedCoordinates).map((destination) => ({
-      startLat: Number(departure.coordinates.latitude),
-      startLng: Number(departure.coordinates.longitude),
-      endLat: Number(destination.coordinates.latitude),
-      endLng: Number(destination.coordinates.longitude),
-      label: `${departure.code} to ${destination.code} · scheduled route`,
-    }));
-  }, [airports, departureCode, reachableDestinations]);
+  const arcs = useMemo(() => routeArcs(departure, destination), [departure, destination]);
 
   useEffect(() => {
     if (displayState !== "ready" || !globeRef.current) return;
     try {
       const globe = globeRef.current;
       const controls = globe.controls();
-      controls.enableDamping = true;
+      controls.enableZoom = false;
+      controls.enableDamping = !reducedMotion;
       controls.dampingFactor = 0.08;
-      controls.autoRotate = !reducedMotion && !userInteracted;
+      controls.autoRotate = !reducedMotion && !userInteracted && !departureCode;
       controls.autoRotateSpeed = 0.22;
       controls.minDistance = 135;
       controls.maxDistance = 500;
       globe.renderer().setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-      const material = globe.globeMaterial();
-      material.color?.set("#c8d7df");
-      material.emissive?.set("#07111d");
-      material.emissiveIntensity = 0.12;
-      material.shininess = 5;
     } catch (error) {
       setFailureReason(`The WebGL globe could not finish initializing: ${error.message || "renderer setup failed"}`);
       setDisplayState("fallback");
     }
-  }, [displayState, reducedMotion, userInteracted]);
+  }, [displayState, reducedMotion, userInteracted, departureCode]);
 
   useEffect(() => {
     if (displayState !== "ready" || !globeRef.current) return;
-    const targetCode = selectionState === "routeSelected" && destinationCode ? destinationCode : departureCode;
-    const selected = airports.find((airport) => airport.code === targetCode);
-    if (selected && hasVerifiedCoordinates(selected)) {
+    const selected = verified(destination) ? destination : departure;
+    if (!verified(selected)) {
+      globeRef.current.pointOfView({ lat: 19, lng: 76, altitude: 1.78 }, 0);
+    } else {
       try {
-        globeRef.current.pointOfView({ lat: selected.coordinates.latitude, lng: selected.coordinates.longitude, altitude: 1.9 }, reducedMotion ? 0 : 1100);
+        globeRef.current.pointOfView({ lat: selected.coordinates.latitude, lng: selected.coordinates.longitude, altitude: 1.78 }, reducedMotion ? 0 : 700);
       } catch (error) {
         setFailureReason(`The globe camera could not move to the selected airport: ${error.message || "camera update failed"}`);
         setDisplayState("fallback");
       }
     }
-  }, [airports, departureCode, destinationCode, displayState, reducedMotion, selectionState]);
+  }, [departure, destination, displayState, reducedMotion]);
 
   useEffect(() => {
     if (displayState !== "ready" || !globeRef.current) return undefined;
@@ -195,7 +177,7 @@ export default function GlobeStage({ airports = [], reachableDestinations = [], 
 
   if (displayState === "fallback") return <GlobeFallback reason={failureReason} onRetry={retryGlobe} />;
 
-  return <div className="globe-stage" ref={stageRef} onPointerDown={markInteraction} onWheel={markInteraction} onTouchStart={markInteraction}>
+  return <div className="globe-stage" ref={stageRef} onPointerDown={markInteraction} onTouchStart={markInteraction}>
     {displayState !== "ready" && <div className="globe-loading" role="status"><span className="loading-orbit" /><span>{textureState === "ready" ? "Starting the interactive Earth…" : "Loading the local Earth texture…"}</span></div>}
     {webglAvailable && textureState === "ready" && dimensions.width > 0 && dimensions.height > 0 && displayState !== "fallback" && <Globe
       key={retryCount}
@@ -203,11 +185,12 @@ export default function GlobeStage({ airports = [], reachableDestinations = [], 
       width={dimensions.width}
       height={dimensions.height}
       globeImageUrl={earthTexture}
-      backgroundColor="#050b19"
+      backgroundColor="rgba(0,0,0,0)"
+      animateIn={!reducedMotion}
       showGlobe
       showAtmosphere
       atmosphereColor="#82c8dc"
-      atmosphereAltitude={0.16}
+      atmosphereAltitude={0.105}
       enablePointerInteraction
       pointsData={points}
       pointLat="lat"
@@ -219,17 +202,14 @@ export default function GlobeStage({ airports = [], reachableDestinations = [], 
       pointsTransitionDuration={reducedMotion ? 0 : 350}
       onPointClick={(point) => { markInteraction(); onAirportSelect?.(point); }}
       arcsData={arcs}
-      arcColor={() => ["rgba(241,212,156,0.88)", "rgba(123,214,201,0.42)"]}
-      arcAltitudeAutoScale={0.38}
-      arcStroke={0.45}
-      arcDashLength={0.45}
-      arcDashGap={0.24}
-      arcDashAnimateTime={reducedMotion ? 0 : 2600}
-      arcLabel="label"
+      arcColor={() => "#ffc16b"}
+      arcAltitudeAutoScale={0.32}
+      arcStroke={0.18}
+      arcsTransitionDuration={reducedMotion ? 0 : 350}
       onGlobeReady={() => setDisplayState("ready")}
       onGlobeClick={markInteraction}
       onGlobeRightClick={markInteraction}
     />}
-    {displayState === "ready" && <span className="globe-selection-state" aria-live="polite">{selectionState === "routeSelected" ? "ROUTE SELECTED" : selectionState === "chooseDestination" ? "CHOOSE A REACHABLE DESTINATION" : "CHOOSE A DEPARTURE"}</span>}
+    {displayState === "ready" && <span className="globe-hint">{destination && !arcs.length ? "Route unavailable on map · missing sourced coordinates" : "Drag to rotate"}</span>}
   </div>;
 }

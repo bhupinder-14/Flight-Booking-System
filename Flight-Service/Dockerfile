@@ -1,19 +1,17 @@
-FROM node:18
+FROM node:22.24.0-bookworm AS dependencies
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund
 
-# Install netcat for connection testing and curl for health checks
-RUN apt-get update && apt-get install -y netcat-openbsd curl && rm -rf /var/lib/apt/lists/*
-
-WORKDIR /app/flight-service
-
-COPY package*.json ./
-RUN npm install
-
-COPY . .
-
-# Make entrypoint script executable
-RUN chmod +x entrypoint.sh
-
+FROM node:22.24.0-bookworm-slim
+ENV NODE_ENV=production PORT=3000
+WORKDIR /app
+COPY --from=dependencies /app/node_modules ./node_modules
+COPY package.json package-lock.json ./
+COPY src ./src
+COPY demo-flights.js ./
+USER node
 EXPOSE 3000
-
-ENTRYPOINT ["./entrypoint.sh"]
-CMD ["npm", "run", "dev"]
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:'+process.env.PORT+'/health/ready',{signal:AbortSignal.timeout(4000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+CMD ["npm", "start"]

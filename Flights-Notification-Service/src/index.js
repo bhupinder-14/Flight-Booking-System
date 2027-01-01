@@ -3,19 +3,22 @@ const { ServerConfig, Logger } = require("./config");
 const apiRoutes = require("./routes");
 const { createNotificationConsumer } = require("./services/notification-consumer");
 
+const { registerHealth } = require("./config/health");
+const { sequelize } = require("./models");
+let notificationConsumer;
+
 const app = express();
+registerHealth(app, sequelize, () => notificationConsumer?.isReady());
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
 app.use("/api", apiRoutes);
 
-const server = app.listen(ServerConfig.PORT || 3003, () => {
-  Logger.info(`Server is listening on port ${ServerConfig.PORT || 3003}`);
+const server = app.listen(ServerConfig.PORT, () => {
+  Logger.info(`Server is listening on port ${ServerConfig.PORT}`);
   notificationConsumer = createNotificationConsumer();
 });
-
-let notificationConsumer;
 
 function shutdown() {
   server.close();

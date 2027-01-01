@@ -237,9 +237,7 @@ function createNotificationConsumer({
     let activeChannel;
 
     try {
-      activeConnection = await client.connect(
-        "amqp://localhost?frameMax=8192"
-      );
+      activeConnection = await client.connect(ServerConfig.AMQP_URL);
       if (stopped) {
         await activeConnection.close();
         return;
@@ -339,7 +337,11 @@ function createNotificationConsumer({
     if (activeConnection) await activeConnection.close().catch(() => {});
   }
 
-  return { ready: connectQueue(), stop };
+  return {
+    ready: connectQueue(),
+    isReady: () => Boolean(!stopped && connection && channel && consumerTag),
+    stop,
+  };
 }
 
 module.exports = {

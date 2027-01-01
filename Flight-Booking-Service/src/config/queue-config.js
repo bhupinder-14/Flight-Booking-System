@@ -1,31 +1,40 @@
 const amqplib = require("amqplib");
-
+const { AMQP_URL } = require("./server-config");
 let channel, connection;
 
 async function connectQueue() {
-  try {
-    if (connection && channel) return true;
-    connection = await amqplib.connect("amqp://localhost?frameMax=8192");
-    // connection = await amqplib.connect("amqp://rabbitmq");
-    channel = await connection.createConfirmChannel();
-
-    await channel.assertQueue("noti-queue", { durable: true });
-    channel.on("close", () => {
-      channel = undefined;
-      connection = undefined;
-    });
-    connection.on("close", () => {
-      connection = undefined;
-      channel = undefined;
-    });
-    connection.on("error", (error) => {
-      console.error(`RabbitMQ publisher connection error (${error.code || "UNKNOWN"})`);
-    });
-    return true;
-  } catch (error) {
+  if (connection && channel) return true;
+  let active;
+  function disconnected() {
+    if (connection !== active) return;
     connection = undefined;
     channel = undefined;
-    console.error(`RabbitMQ publisher unavailable (${error.code || "UNKNOWN"})`);
+  }
+  try {
+    active = await amqplib.connect(AMQP_URL);
+    connection = active;
+    active.on("close", disconnected);
+    active.on("error", () => {
+      disconnected();
+      console.error("RabbitMQ publisher connection error");
+    });
+    const publisher = await active.createConfirmChannel();
+    publisher.on("error", () => {
+      disconnected();
+      console.error("RabbitMQ publisher channel error");
+    });
+    publisher.on("close", () => {
+      disconnected();
+      void active.close().catch(() => {});
+    });
+    await publisher.assertQueue("noti-queue", { durable: true });
+    if (connection !== active) return false;
+    channel = publisher;
+    return true;
+  } catch {
+    disconnected();
+    if (active) await active.close().catch(() => {});
+    console.error("RabbitMQ publisher unavailable");
     return false;
   }
 }
@@ -42,5 +51,6 @@ async function sendData(data, eventId) {
 
 module.exports = {
   connectQueue,
+  isReady: () => Boolean(connection && channel),
   sendData,
 };

@@ -52,3 +52,43 @@ Flight search accepts `trips=FROM-TO`, `travellers`, `price`, `tripDate`, and `s
 ## Environment variables
 
 Set `PORT` (demo default 3000), `DB_NAME`, `DB_USERNAME`, `DB_PASSWORD`, `DB_HOST`, and `DB_DIALECT` in the service `.env`. Use `127.0.0.1` for a native Windows MySQL server and `flight_service_db` for the database in the root guide. No RabbitMQ or email configuration is used by this service.
+
+## Refresh a disposable demo flight schedule
+
+Run from `Flight-Service` only against an already populated, isolated MySQL demo
+schema. This utility does not provision a database, run migrations or invoke
+seeders. Do not use the historical airport association migration to prepare a
+demo. It deletes flight rows.
+
+Use a dedicated shell with `NODE_ENV=demo`, `DB_NAME=aero_flight_demo` and
+`DB_HOST=127.0.0.1` (local MySQL on port 3306). Supply `DB_USERNAME` and
+`DB_PASSWORD` through the process environment for a non-root account restricted
+to that schema. The utility does not load application environment files.
+Preview needs SELECT on Flights, Airports and Airplanes. Refresh additionally
+needs INSERT on Flights. Never point this at a forwarded production server.
+
+1. Run `npm run demo:flights` or `npm run demo:flights -- --dry-run`.
+   Review the routes, UTC departures and new seat counts. This is a read-only
+   transaction. No preview result is saved.
+2. Only for the isolated demo, run `npm run demo:flights -- --write` to
+   recompute and insert the missing departures in one transaction. A MySQL
+   named lock prevents concurrent refreshes. Run preview again. Expect zero
+   additions until another slot enters the rolling seven-day window.
+3. With the Flight Service configured for the same demo schema, sign in to
+   Explore. Choose DEL, then MUM (the stored code), one traveller and no date.
+   Search and check for a future departure with available seats. If inspecting
+   authenticated Gateway requests, check
+   `GET /flightsService/api/v1/airports/DEL/destinations` followed by
+   `GET /flightsService/api/v1/flights?trips=DEL-MUM&travellers=1&sort=price_ASC`.
+   Compare timestamps after converting UTC to the displayed timezone.
+
+The oldest flight by ID for each existing directed pair provides the flight
+number, aircraft, departure hour in UTC, duration, fare and gate. The new
+flight starts with the aircraft's capacity. Any future flight for that pair
+on the same UTC date fills that slot, even if sold out. Existing rows and
+remaining seats are never updated. This is demo inventory, not an aircraft
+rotation planner. Missing route templates require separate demo setup.
+
+The airport seed supplies no sourced coordinates for DEL, MUM, BLR or LKO.
+These airports remain searchable without markers. Refresh does not change
+airport data or infer positions from codes.

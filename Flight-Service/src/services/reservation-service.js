@@ -1,5 +1,5 @@
 const { StatusCodes } = require("http-status-codes");
-const { QueryTypes } = require("sequelize");
+const { QueryTypes, literal } = require("sequelize");
 const db = require("../models");
 const AppError = require("../utils/errors/app-error");
 
@@ -35,7 +35,8 @@ async function reserveSeats(input) {
     }
 
     const affected = await db.sequelize.query(
-      "UPDATE Flights SET totalSeats = totalSeats - :seats, updatedAt = CURRENT_TIMESTAMP WHERE id = :flightId AND totalSeats >= :seats",
+      `UPDATE Flights SET totalSeats = totalSeats - :seats, updatedAt = CURRENT_TIMESTAMP
+        WHERE id = :flightId AND totalSeats >= :seats AND departureTime > CURRENT_TIMESTAMP`,
       {
         replacements: { seats, flightId },
         transaction,
@@ -43,8 +44,14 @@ async function reserveSeats(input) {
       }
     );
     if (affected !== 1) {
-      const flight = await db.Flight.findByPk(flightId, { transaction });
+      // Diagnose the failed update using the same database clock as the guard.
+      const flight = await db.Flight.findByPk(flightId, {
+        attributes: ["id", [literal("departureTime <= CURRENT_TIMESTAMP"), "departed"]],
+        raw: true,
+        transaction,
+      });
       if (!flight) throw new AppError("Flight not found", StatusCodes.NOT_FOUND);
+      if (flight.departed) throw new AppError("Flight has already departed", StatusCodes.CONFLICT);
       throw new AppError("Not enough seats available", StatusCodes.CONFLICT);
     }
 

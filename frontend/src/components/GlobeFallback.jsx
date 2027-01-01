@@ -28,9 +28,9 @@ function projectEquirectangularToSphere(image, canvas) {
       if (radiusSquared >= 1) continue;
 
       const nz = Math.sqrt(1 - radiusSquared);
-      const longitude = Math.atan2(nx, nz);
+      const longitude = Math.atan2(nx, nz) + 76 * Math.PI / 180;
       const latitude = Math.asin(-ny);
-      const sourceX = Math.min(source.width - 1, Math.max(0, Math.floor(((longitude / (2 * Math.PI)) + 0.5) * source.width)));
+      const sourceX = Math.min(source.width - 1, Math.max(0, Math.floor(((longitude / (2 * Math.PI) + 1.5) % 1) * source.width)));
       const sourceY = Math.min(source.height - 1, Math.max(0, Math.floor((0.5 - latitude / Math.PI) * source.height)));
       const sourceOffset = (sourceY * source.width + sourceX) * 4;
       const targetOffset = (y * FALLBACK_SIZE + x) * 4;
@@ -95,10 +95,9 @@ export default function GlobeFallback({ reason, onRetry }) {
       <canvas ref={canvasRef} className="fallback-earth-canvas" aria-label="NASA Blue Marble texture projected onto a shaded sphere" />
       <span className="fallback-atmosphere" />
     </div>
-    <div className="fallback-copy">
-      <strong>{fallbackState === "ready" ? "Earth · static globe view" : "Earth view unavailable"}</strong>
-      <span>{fallbackState === "ready" ? "The interactive WebGL globe could not start. Use the airport list to continue." : textureError || reason || "Preparing the local Earth fallback…"}</span>
-      {onRetry && <button type="button" className="fallback-retry" onClick={onRetry}>Retry interactive globe</button>}
-    </div>
+    {(onRetry || textureError) && <div className="fallback-copy">
+      <span title={reason}>{textureError || "Static Earth"}</span>
+      {onRetry && <button type="button" onClick={onRetry}>Retry interactive globe</button>}
+    </div>}
   </div>;
 }

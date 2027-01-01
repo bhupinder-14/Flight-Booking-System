@@ -9,7 +9,7 @@ const logger = createLogger({
     format: combine(timestamp({ format: "YYYY-MM-DD hh:mm:ss" }), myFormat),
     transports: [
         new transports.Console(),
-        new transports.File({ filename: "combined.log" }),
+        ...(process.env.NODE_ENV === "production" ? [] : [new transports.File({ filename: "combined.log" })]),
     ],
 });
 

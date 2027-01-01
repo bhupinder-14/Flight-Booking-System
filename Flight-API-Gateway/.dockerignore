@@ -1,0 +1,16 @@
+**
+!package.json
+!package-lock.json
+!src/
+!src/**
+src/seeders/20250805050058-add-users.js
+src/seeders/20250805061556-assign-users-role.js
+**/.env*
+**/node_modules
+**/node_modules/**
+**/*.log
+**/logs
+**/.git
+**/*.pem
+**/*.key
+**/.npmrc

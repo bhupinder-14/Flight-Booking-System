@@ -5,10 +5,21 @@ const { ServerConfig } = require("./config");
 const apiRoutes = require("./routes");
 const { checkAuth } = require("./middlewares/auth-request-middleware");
 
+const { registerHealth } = require("./config/health");
+const { sequelize } = require("./models");
+
 const app = express();
+// Only the private edge overwrites X-Forwarded-For with the socket peer.
+if (process.env.TRUSTED_EDGE_IP) {
+  if (!require("node:net").isIPv4(process.env.TRUSTED_EDGE_IP)) {
+    throw new Error("TRUSTED_EDGE_IP must be a single IPv4 address");
+  }
+  app.set("trust proxy", process.env.TRUSTED_EDGE_IP);
+}
+registerHealth(app, sequelize);
 
 const limiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 2 minutes
+  windowMs: 15 * 60 * 1000,
   max: 100, // Limit each IP to 100 requests per `window` (here, per 15 minutes)
 });
 

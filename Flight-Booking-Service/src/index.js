@@ -4,7 +4,11 @@ const apiRoutes = require("./routes");
 const CRON = require("./utils/common/cron-jobs");
 const { dispatchPendingNotifications } = require("./services/notification-outbox-service");
 
+const { registerHealth } = require("./config/health");
+const { sequelize } = require("./models");
+
 const app = express();
+registerHealth(app, sequelize, Queue.isReady);
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));

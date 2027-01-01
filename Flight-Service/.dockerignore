@@ -1,0 +1,15 @@
+**
+!package.json
+!package-lock.json
+!demo-flights.js
+!src/
+!src/**
+**/.env*
+**/node_modules
+**/node_modules/**
+**/*.log
+**/logs
+**/.git
+**/*.pem
+**/*.key
+**/.npmrc

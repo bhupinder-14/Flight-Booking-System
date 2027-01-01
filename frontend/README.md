@@ -1,53 +1,44 @@
-# Aether Frontend
+# AERO web client
 
-Premium React frontend for the Flight Booking System monorepo.
+React, Vite, Tailwind CSS and Lucide power a one-way flight search and simulated checkout. The [root README](../README.md) covers API payloads and the 90-second walkthrough.
 
-## Run locally
+## Local setup
 
-1. Start MySQL, RabbitMQ, and the four backend services using the instructions in the repository root README.
-2. From the repository root, open a new PowerShell window:
+For the complete system use the [Compose demo](../docs/deployment.md). Its frontend Dockerfile installs from the lockfile, builds current source and serves it through Nginx. Open the published loopback port. The browser uses the same origin for all requests. Keep `VITE_API_BASE_URL` empty and never put credentials or signing keys in Vite variables.
 
-```powershell
-Set-Location .\frontend
-npm install
-npm run dev
-```
-
-3. Open the Vite URL printed in the terminal (normally `http://localhost:5173`).
-
-The Vite development server proxies `/api`, `/flightsService`, and `/bookingService` to `http://localhost:3002`. This keeps browser requests on the frontend origin while the API Gateway continues to proxy to the Flight and Booking services. No browser-to-microservice calls are made.
-
-To use a different Gateway URL, set `VITE_API_BASE_URL` in a local `.env` file. Leave it empty for the built-in local proxy. Do not put service credentials or JWT secrets in frontend environment variables.
-
-## Implemented journey
-
-- Customer signup and signin through `POST /api/v1/user/signup` and `POST /api/v1/user/signin`.
-- Authenticated airport catalogue from `GET /flightsService/api/v1/airports/catalog`.
-- One-way flight search from `GET /flightsService/api/v1/flights?trips=FROM-TO&travellers=N&sort=price_ASC`, with optional `tripDate=YYYY-MM-DD` when the traveller selects a date.
-- Per-seat traveller names in checkout, sent as `{ flightId, noofSeats, passengers: [{ fullName }] }` to `POST /bookingService/api/v1/bookings`. Names are trimmed and validated at 1–150 characters; ownership comes from the authenticated token, not a body `userId`.
-- One created booking is retained for checkout. A lost or ambiguous creation response requires a booking-history check before another reservation can be attempted; matching passenger lists are shown for explicit selection.
-- Simulated payment through `POST /bookingService/api/v1/bookings/payments` with `{ bookingId, totalCost }`. The payment key is reused across retries of the same booking, and an ambiguous payment requires `GET /bookingService/api/v1/bookings/{id}` before any retry. An expired or cancelled reservation blocks retry.
-- Owner-scoped booking history from `GET /bookingService/api/v1/bookings`, with pagination. Passenger names and trip details are not cached in browser storage.
-
-All protected requests send the JWT in the `x-access-token` header. Signup is followed by signin because the Gateway signup endpoint returns a user record while signin returns the JWT.
-
-## Current backend contract limitations
-
-The frontend intentionally does not invent APIs:
-
-- Payment is a simulated backend state change. No card data is collected and no real payment provider is integrated.
-- “My trips” shows the booking status returned by the Booking Service. It does not offer cancellation, and there is no ticket-download endpoint.
-- Search is one-way because the Flight Service search contract currently accepts a single `tripDate` and `trips=FROM-TO` pair. The seeded demo flights are dated relative to the time the seeder is run; the date filter is optional so existing inventory can be inspected, but flights whose scheduled departure has passed are shown as unavailable for booking.
-
-These limitations are displayed in the relevant screens rather than represented as completed backend capabilities.
-
-## Build
+For standalone development with Node 22 and npm, run these commands inside `frontend`.
 
 ```powershell
-npm run build
-npm run preview
+npm ci
+npm test
+npm run dev -- --host 127.0.0.1
 ```
 
-Focused fixture tests run with `npm test`. They use Node's built-in test runner and make no live API requests.
+Vite proxies `/api`, `/flightsService` and `/bookingService` to `http://localhost:3002`. Use this mode for live requests only with a known isolated development Gateway there. Compose keeps port 3002 private. Use the Nginx URL for the containerized system.
 
-The project uses React, Vite, Tailwind CSS, and Lucide icons.
+For a build check in PowerShell, reserve a new temporary directory and remove only that build.
+
+```powershell
+$check = Join-Path (Get-Location).Path '.aero-check'
+if (Test-Path -LiteralPath $check) { throw 'Choose a clean workspace first' }
+try {
+    npm run build -- --outDir .aero-check
+    if ($LASTEXITCODE) { throw 'Build failed' }
+} finally {
+    if (Test-Path -LiteralPath $check) { Remove-Item -LiteralPath $check -Recurse -Force }
+}
+```
+
+Leave tracked `dist` untouched. The test suite uses fixtures. It cannot establish live inventory, payment replay or queue delivery.
+
+## What to verify
+
+- **Explore** — Sign in to load the catalog. Change departures and check that destinations follow the latest selection. Search with an optional calendar date. Compare INR fares per person and for the party.
+- **Globe** — Desktop loads `react-globe.gl` lazily with a local NASA Blue Marble texture. The static Earth supports small screens and unavailable WebGL. Only verified endpoint coordinates can produce a route arc. The four demo airports lack sourced coordinates.
+- **Checkout** — Enter one synthetic name per traveller. The reservation supplies the payable total. No card data is needed. The receipt uses the booking ID. After an uncertain response, refresh My Trips before trying again.
+- **My Trips** — Refresh the server list, open passenger details and resume payment or cancel an eligible unpaid hold. Flight details can be missing. Sign out before switching accounts. Local storage retains the session token and email while signed in. Trip history and passenger names come from the server.
+- **Mobile smoke check** — At 390 × 844, reload the edge URL. Check the sign-in action, static Earth, attribution and horizontal fit. For a separate desktop fallback test, launch a WebGL-disabled browser profile, open Explore, verify the static scene after initialization and search while the globe is unavailable.
+
+## Code map
+
+`src/App.jsx` composes the session and screens. `src/api/client.js` unwraps the API envelope and retains HTTP status. `src/checkout/` handles passenger validation, submit gating, reconciliation and payment keys. `src/my-trips/` and `src/components/MyTrips.jsx` handle owner-scoped list and detail state. A 401 ends the session. A 429 calls for waiting before retrying.

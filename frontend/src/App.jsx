@@ -1,11 +1,12 @@
 import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft, ArrowRight, ArrowUpRight, Check,
-  CheckCircle2, CircleHelp, CreditCard,
+  CircleHelp, CreditCard,
   Globe2, LockKeyhole, Menu, Plane,
-  ShieldCheck, Sparkles, Ticket, UserRound, Users, X
+  ShieldCheck, Sparkles, UserRound, Users, X
 } from "lucide-react";
 import GlobeFallback from "./components/GlobeFallback.jsx";
+import MyTrips from "./components/MyTrips.jsx";
 import { api } from "./api/client.js";
 import {
   buildPaymentRequest,
@@ -18,6 +19,10 @@ import {
   MAX_PASSENGER_NAME_LENGTH,
   paymentOutcomeForBooking,
 } from "./checkout/booking-flow.js";
+import {
+  bookingStatusLabel,
+  isPayableBooking as isResumableBooking,
+} from "./my-trips/trips-controller.js";
 
 const GlobeStage = lazy(() => import("./components/GlobeStage.jsx"));
 const AirportSelectionPanel = lazy(() => import("./components/AirportSelectionPanel.jsx"));
@@ -26,23 +31,14 @@ const STORAGE = {
   token: "aether_token",
   email: "aether_email",
 };
-const LEGACY_TRIP_CACHE_KEY = "aether_demo_trips";
-const HISTORY_PAGE_SIZE = 10;
+const APP_STORAGE_PREFIX = "aether_";
 const HISTORY_LOOKUP_LIMIT = 50;
-const BOOKING_STATUS_LABELS = {
-  reservation_pending: "Confirming seats",
-  initiated: "Awaiting payment",
-  pending: "Payment pending",
-  booked: "Payment accepted · Demo",
-  cancelled: "Cancelled or expired",
-};
 
-function isResumableBooking(booking) {
-  return booking?.status === "initiated" || booking?.status === "pending";
-}
-
-function bookingStatusLabel(status) {
-  return BOOKING_STATUS_LABELS[status] || "Status unavailable";
+function clearRetiredAccountStorage() {
+  const activeKeys = Object.values(STORAGE);
+  Object.keys(localStorage).forEach((key) => {
+    if (key.startsWith(APP_STORAGE_PREFIX) && !activeKeys.includes(key)) localStorage.removeItem(key);
+  });
 }
 
 const currency = (value) =>
@@ -103,9 +99,6 @@ function App() {
   const [creationMatches, setCreationMatches] = useState([]);
   const [paymentCheck, setPaymentCheck] = useState("idle");
   const [confirmation, setConfirmation] = useState(null);
-  const [historyPage, setHistoryPage] = useState(1);
-  const [historyRefresh, setHistoryRefresh] = useState(0);
-  const [history, setHistory] = useState({ status: "idle", items: [], pagination: null, error: "" });
 
   const reservationGateRef = useRef(createRequestGate());
   const paymentGateRef = useRef(createRequestGate());
@@ -172,64 +165,59 @@ function App() {
   }, []);
 
   useEffect(() => {
-    // Retire the legacy browser trip cache, including any passenger names it held.
-    localStorage.removeItem(LEGACY_TRIP_CACHE_KEY);
+    // Purge retired AERO browser state, including any passenger names it held.
+    clearRetiredAccountStorage();
   }, []);
 
-  useEffect(() => {
-    if (page !== "trips" || !token) return undefined;
-    let active = true;
-    setHistory({ status: "loading", items: [], pagination: null, error: "" });
-    const query = new URLSearchParams({ page: String(historyPage), limit: String(HISTORY_PAGE_SIZE) });
-    api(`/bookingService/api/v1/bookings?${query.toString()}`, { token })
-      .then((result) => {
-        if (!active) return;
-        setHistory({
-          status: "ready",
-          items: Array.isArray(result?.items) ? result.items : [],
-          pagination: result?.pagination || null,
-          error: "",
-        });
-      })
-      .catch((error) => {
-        if (!active) return;
-        setHistory({
-          status: "error",
-          items: [],
-          pagination: null,
-          error: error.message || "Unable to load your bookings.",
-        });
-      });
-    return () => { active = false; };
-  }, [page, token, historyPage, historyRefresh]);
-
-  function signOut() {
+  function clearAccountState() {
     Object.values(STORAGE).forEach((key) => localStorage.removeItem(key));
-    localStorage.removeItem(LEGACY_TRIP_CACHE_KEY);
+    clearRetiredAccountStorage();
     setToken("");
     setEmail("");
+    setAuthOpen(false);
+    setAuthError("");
+    setAuthBusy(false);
+    setMobileMenu(false);
     setAirports([]);
+    setAirportsLoading(false);
+    setAirportError("");
     setReachableDestinations([]);
+    setDestinationsLoading(false);
+    setDestinationError("");
+    setAirportSearch("");
     setFromCode("");
     setToCode("");
     setSelectionState("chooseDeparture");
     setFlights([]);
     setHasSearched(false);
+    setSearchBusy(false);
+    setSearchError("");
     setSelectedFlight(null);
     setTravellerDetails([]);
     setCheckoutStep("details");
     setBooking(null);
+    setBookingBusy(false);
+    setPaymentBusy(false);
     setConfirmation(null);
     setCheckoutError("");
     setPaymentError("");
     setCreationStatus("idle");
     setCreationMatches([]);
     setPaymentCheck("idle");
-    setHistoryPage(1);
-    setHistory({ status: "idle", items: [], pagination: null, error: "" });
     pendingReservationRef.current = null;
     paymentKeysRef.current.clear();
     setPage("home");
+  }
+
+  function signOut() {
+    clearAccountState();
+  }
+
+  function handleAuthExpired() {
+    clearAccountState();
+    setAuthMode("signin");
+    setAuthError("Your session has expired. Sign in again to view your bookings.");
+    setAuthOpen(true);
   }
 
   async function handleAuth(event) {
@@ -513,6 +501,32 @@ function App() {
     } finally {
       setPaymentBusy(false);
     }
+  }
+
+  function resumeBookingPayment(serverBooking) {
+    if (!token || !isResumableBooking(serverBooking)) return;
+    const resumedFlight = serverBooking.flight ? { ...serverBooking.flight } : {
+      id: serverBooking.flightId,
+      flightNumber: null,
+      departureAirportId: null,
+      arrivalAirportId: null,
+      departureTime: null,
+      arrivalTime: null,
+      price: null,
+    };
+    setSelectedFlight(resumedFlight);
+    setTravellerDetails([]);
+    setBooking(serverBooking);
+    setConfirmation(null);
+    setCheckoutStep("payment");
+    setCheckoutError("");
+    setPaymentError("");
+    setCreationStatus("idle");
+    setCreationMatches([]);
+    setPaymentCheck("idle");
+    pendingReservationRef.current = null;
+    setPage("checkout");
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function resetToSearch() {
@@ -812,38 +826,15 @@ function App() {
       )}
 
       {page === "trips" && (
-        <main className="trips-page content-shell">
-          <div className="checkout-heading"><span className="section-kicker">YOUR TRAVEL JOURNAL</span><h1>My <em>trips.</em></h1><p>Your bookings from the Booking Service.</p></div>
-          {!token ? (
-            <div className="empty-state"><div className="empty-icon"><UserRound size={23} /></div><h3>Sign in to view your journey.</h3><p>Sign in to load your bookings from the Booking Service.</p><button className="primary-button" onClick={() => { setAuthMode("signin"); setAuthOpen(true); }}>Sign in <ArrowRight size={16} /></button></div>
-          ) : history.status === "idle" || history.status === "loading" ? (
-            <LoadingState label="Loading your bookings…" detail="Fetching your reservations from the Booking Service." />
-          ) : history.status === "error" ? (
-            <div className="empty-state" role="alert"><div className="empty-icon"><Ticket size={23} /></div><h3>We couldn't load your bookings.</h3><p>{history.error}</p><button className="primary-button" onClick={() => setHistoryRefresh((value) => value + 1)}>Try again <ArrowRight size={16} /></button></div>
-          ) : history.items.length ? (
-            <>
-              <div className="trips-list">{history.items.map((trip) => {
-                const tripFlight = trip.flight;
-                const paid = trip.status === "booked";
-                return <article className="trip-card" key={trip.id}>
-                  <div className="trip-card-top"><span className={`trip-status trip-status-${trip.status}`}>{paid ? <CheckCircle2 size={14} /> : <CircleHelp size={14} />} {bookingStatusLabel(trip.status)}</span><span className="trip-reference">REF #{trip.id}</span></div>
-                  <div className="trip-route"><div><strong>{tripFlight?.departureAirportId || "—"}</strong><span>Departure airport</span><small>{timeLabel(tripFlight?.departureTime)}</small></div><div className="trip-route-line"><Plane size={17} /></div><div><strong>{tripFlight?.arrivalAirportId || "—"}</strong><span>Arrival airport</span><small>{timeLabel(tripFlight?.arrivalTime)}</small></div></div>
-                  <div className="trip-card-bottom"><span>{tripFlight?.flightNumber || "Flight details unavailable"} · {tripFlight ? dateLabel(tripFlight.departureTime) : "—"} · {trip.noofSeats} traveller(s)</span><strong>{currency(trip.totalCost)}</strong></div>
-                </article>;
-              })}</div>
-              {history.pagination && history.pagination.totalPages > 1 && (
-                <div className="trips-pagination">
-                  <button className="outline-button" type="button" onClick={() => setHistoryPage((value) => Math.max(1, value - 1))} disabled={historyPage <= 1 || history.status === "loading"}>Previous</button>
-                  <span>Page {history.pagination.page} of {history.pagination.totalPages}</span>
-                  <button className="outline-button" type="button" onClick={() => setHistoryPage((value) => value + 1)} disabled={historyPage >= history.pagination.totalPages || history.status === "loading"}>Next</button>
-                </div>
-              )}
-            </>
-          ) : (
-            <div className="empty-state"><div className="empty-icon"><Ticket size={23} /></div><h3>Nothing on the itinerary. Yet.</h3><p>Find a flight and your bookings will appear here from the Booking Service.</p><button className="primary-button" onClick={resetToSearch}>Find a flight <ArrowRight size={16} /></button></div>
-          )}
-          <p className="local-history-note"><LockKeyhole size={14} /> Bookings and passenger names are stored by the Booking Service. This browser does not cache trip details.</p>
-        </main>
+        <MyTrips
+          key={token || "signed-out"}
+          token={token}
+          refreshAfterPayment={Boolean(confirmation)}
+          onAuthExpired={handleAuthExpired}
+          onSignIn={() => { setAuthMode("signin"); setAuthError(""); setAuthOpen(true); }}
+          onFindFlight={resetToSearch}
+          onResumePayment={resumeBookingPayment}
+        />
       )}
 
       <Footer />

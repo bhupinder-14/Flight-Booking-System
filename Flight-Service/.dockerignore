@@ -1,0 +1,14 @@
+**
+!package.json
+!package-lock.json
+!src/
+!src/**
+**/.env*
+**/node_modules
+**/node_modules/**
+**/*.log
+**/logs
+**/.git
+**/*.pem
+**/*.key
+**/.npmrc

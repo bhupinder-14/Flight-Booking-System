@@ -4,6 +4,7 @@
     "description": "",
     "main": "index.js",
     "scripts": {
+        "start": "node src/index.js",
         "dev": "node --watch src/index.js",
         "demo:flights": "node demo-flights.js",
         "test": "node --test"

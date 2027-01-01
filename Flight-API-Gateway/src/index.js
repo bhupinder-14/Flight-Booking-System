@@ -5,7 +5,11 @@ const { ServerConfig } = require("./config");
 const apiRoutes = require("./routes");
 const { checkAuth } = require("./middlewares/auth-request-middleware");
 
+const { registerHealth } = require("./config/health");
+const { sequelize } = require("./models");
+
 const app = express();
+registerHealth(app, sequelize);
 
 const limiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 2 minutes

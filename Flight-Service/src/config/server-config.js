@@ -1,14 +1,23 @@
-const dotenv = require("dotenv");
+"use strict";
 
-dotenv.config({ path: require("path").resolve(__dirname, "../../.env") });
+const env = process.env;
+if (!env.NODE_ENV || env.NODE_ENV === "development") {
+  require("dotenv").config({ path: require("path").resolve(__dirname, "../../.env") });
+}
+const production = env.NODE_ENV === "production";
+const PORT = Number(env.PORT ?? 3000);
+if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) throw new Error("Invalid PORT");
+
+if (production) {
+  const keys = ["GATEWAY_FLIGHT_SECRET","BOOKING_FLIGHT_SECRET"];
+  for (const key of keys) {
+    if ((env[key]?.trim().length || 0) < 32) throw new Error("Invalid or missing " + key);
+  }
+  if (new Set(keys.map(key => env[key])).size !== keys.length) throw new Error("Signing secrets must differ");
+}
 
 module.exports = {
-  PORT: process.env.PORT,
-  GATEWAY_FLIGHT_SECRET: process.env.GATEWAY_FLIGHT_SECRET,
-  BOOKING_FLIGHT_SECRET: process.env.BOOKING_FLIGHT_SECRET,
-  DB_NAME: process.env.DB_NAME,
-  DB_USERNAME: process.env.DB_USERNAME,
-  DB_PASSWORD: process.env.DB_PASSWORD,
-  DB_HOST: process.env.DB_HOST,
-  DB_DIALECT: process.env.DB_DIALECT || "mysql",
+  PORT,
+  GATEWAY_FLIGHT_SECRET: env.GATEWAY_FLIGHT_SECRET,
+  BOOKING_FLIGHT_SECRET: env.BOOKING_FLIGHT_SECRET,
 };

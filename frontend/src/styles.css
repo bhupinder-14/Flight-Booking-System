@@ -229,6 +229,8 @@ a { color: inherit; text-decoration: none; }
 .trip-card { padding: 20px 23px; }
 .trip-card-top, .trip-card-bottom { display: flex; align-items: center; justify-content: space-between; gap: 15px; }
 .trip-status { display: inline-flex; align-items: center; gap: 6px; color: #588672; font-size: 9px; }
+.trip-status-initiated, .trip-status-pending, .trip-status-reservation_pending { color: #8b6a33; }
+.trip-status-cancelled { color: #9a4d37; }
 .trip-reference { color: #899795; font-size: 9px; letter-spacing: .08em; }
 .trip-route { display: grid; grid-template-columns: 1fr 1fr 1fr; align-items: center; gap: 20px; padding: 22px 0; }
 .trip-route > div:not(.trip-route-line) { display: flex; flex-direction: column; gap: 4px; }
@@ -242,6 +244,21 @@ a { color: inherit; text-decoration: none; }
 .trip-card-bottom { border-top: 1px solid #edf0ed; padding-top: 14px; color: #859194; font-size: 9px; }
 .trip-card-bottom strong { color: var(--deep); font: 600 18px "Playfair Display", serif; }
 .local-history-note { max-width: 830px; margin: 20px auto; display: flex; align-items: center; gap: 7px; color: #8d9998; font-size: 9px; }
+.trips-pagination { display: flex; align-items: center; justify-content: center; gap: 16px; margin: 22px auto; color: #7f8d8d; font-size: 10px; }
+.trips-pagination .outline-button { min-width: 88px; }
+
+.recovery-box { margin-top: 17px; padding: 16px; border: 1px solid #dce7e1; background: #f7faf8; }
+.recovery-box > strong { color: var(--deep); font: 500 17px "Playfair Display", serif; }
+.recovery-box > p { margin: 5px 0 0; color: #7a8888; font-size: 9px; line-height: 1.6; }
+.recovery-booking { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 13px; padding-top: 13px; border-top: 1px solid #e3ebe6; }
+.recovery-booking > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.recovery-booking strong { color: var(--ink); font-size: 10px; }
+.recovery-booking small { color: #879493; font-size: 9px; }
+.recovery-booking .outline-button { flex: none; padding: 9px 12px; font-size: 9px; }
+.payment-recovery-note { margin: 4px 0 8px; }
+.payment-hold-note { margin-top: 14px; }
+.confirmation-passengers { margin: 12px 0 0; text-align: left; font-size: 10px; color: #6f7e80; }
+.confirmation-passengers strong { color: var(--ink); }
 
 .modal-backdrop { position: fixed; inset: 0; z-index: 50; background: rgba(5,20,31,.62); display: flex; align-items: center; justify-content: center; padding: 20px; backdrop-filter: blur(4px); }
 .auth-modal { background: #fff; width: min(440px, 100%); padding: 36px 38px 28px; position: relative; box-shadow: 0 22px 80px rgba(0,0,0,.2); }

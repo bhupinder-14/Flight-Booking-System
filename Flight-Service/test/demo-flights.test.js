@@ -20,6 +20,17 @@ test("demo defaults to preview and refuses non-demo targets and unexpected optio
   assert.throws(() => options(env, ["--force"]));
 });
 
+test("Compose refresh is opt-in and restricted to the demo project, schema and account", () => {
+  const env = { NODE_ENV: "demo", DB_HOST: "mysql", FLIGHT_DB_NAME: "flight_service_db",
+    DB_USERNAME: "aero_flight", DB_PASSWORD: "fixture", AERO_FRESH_PROJECT: "aero-demo-test" };
+  assert.equal(options(env, []).write, false);
+  assert.equal(options(env, []).connection.database, env.FLIGHT_DB_NAME);
+  for (const override of [{ NODE_ENV: "production" }, { AERO_FRESH_PROJECT: "" },
+    { DB_USERNAME: "other" }, { FLIGHT_DB_NAME: "other" }, { DB_HOST: "remote" }]) {
+    assert.throws(() => options({ ...env, ...override }, []), /Requires/);
+  }
+});
+
 test("seven future slots use the resolved aircraft and MUM, with no inventory reset on replay", () => {
   const rows = plan([template], now);
   assert.equal(rows.length, 7);

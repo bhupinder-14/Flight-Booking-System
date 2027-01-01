@@ -1,0 +1,17 @@
+**
+!package.json
+!package-lock.json
+!index.html
+!vite.config.js
+!tailwind.config.js
+!postcss.config.js
+!nginx.conf
+!src/
+!src/**
+**/.env*
+**/node_modules
+**/dist
+**/*.log
+**/*.pem
+**/*.key
+**/.npmrc

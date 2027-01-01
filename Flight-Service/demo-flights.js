@@ -7,15 +7,19 @@ function options(env, args) {
   if (args.length > 1 || (args.length && !["--dry-run", "--write"].includes(args[0]))) {
     throw new Error("Expected --dry-run (default) or --write");
   }
-  if (env.NODE_ENV !== "demo" || env.DB_NAME !== DATABASE ||
-      !["localhost", "127.0.0.1"].includes(env.DB_HOST) ||
+  const local = env.DB_NAME === DATABASE && ["localhost", "127.0.0.1"].includes(env.DB_HOST);
+  const compose = /^aero-demo-[a-z0-9-]+$/.test(env.AERO_FRESH_PROJECT || "") &&
+    env.DB_HOST === "mysql" && env.FLIGHT_DB_NAME === "flight_service_db" &&
+    env.DB_USERNAME === "aero_flight" && !env.DB_NAME;
+  if (env.NODE_ENV !== "demo" || !(local || compose) ||
       !env.DB_USERNAME || /^root$/i.test(env.DB_USERNAME) || !env.DB_PASSWORD) {
-    throw new Error("Requires NODE_ENV=demo, local aero_flight_demo and a non-root demo account");
+    throw new Error("Requires NODE_ENV=demo and a dedicated local or isolated Compose demo account");
   }
   return {
     write: args[0] === "--write",
     connection: {
-      host: "127.0.0.1", database: DATABASE, user: env.DB_USERNAME,
+      host: compose ? "mysql" : "127.0.0.1",
+      database: compose ? env.FLIGHT_DB_NAME : DATABASE, user: env.DB_USERNAME,
       password: env.DB_PASSWORD, timezone: "Z",
     },
   };
@@ -57,9 +61,9 @@ function plan(rows, now) {
   return additions;
 }
 
-async function refresh(db, write) {
+async function refresh(db, write, expectedDatabase = DATABASE) {
   const [[target]] = await db.query("SELECT DATABASE() AS name");
-  if (target.name !== DATABASE) throw new Error("Unexpected database");
+  if (target.name !== expectedDatabase) throw new Error("Unexpected database");
   if (write) {
     // Connection-scoped mutex. Closing the connection also releases it on error.
     const [[lock]] = await db.query("SELECT GET_LOCK('aero_flight_demo.refresh', 0) AS acquired");
@@ -99,7 +103,7 @@ async function main() {
   const { connection, write } = options(process.env, process.argv.slice(2));
   const db = await require("mysql2/promise").createConnection(connection);
   try {
-    const additions = await refresh(db, write);
+    const additions = await refresh(db, write, connection.database);
     for (const flight of additions) {
       console.log(flight.departureAirportId + "-" + flight.arrivalAirportId,
         flight.flightNumber, flight.departureTime.toISOString(), flight.totalSeats, "seats");

@@ -101,3 +101,10 @@ test("an expiry response keeps the server conflict status and message", async (t
       && error.message === "Booking has expired and was cancelled"
   );
 });
+
+test("throttling preserves 429 even for a non-JSON Gateway response", async (t) => {
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  globalThis.fetch = async () => new Response("Too many requests", { status: 429 });
+  await assert.rejects(api("/flights"), error => error.status === 429 && /wait/i.test(error.message));
+});

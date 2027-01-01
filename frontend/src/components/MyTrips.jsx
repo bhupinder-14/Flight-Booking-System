@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft, ArrowRight, CheckCircle2, CircleHelp, Clock3,
   LockKeyhole, Plane, RefreshCw, Ticket, UserRound,
@@ -17,19 +17,26 @@ import {
   toTripSummary,
 } from "../my-trips/trips-controller.js";
 
-const currency = (value) =>
-  new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(Number(value || 0));
+import { currency, dateLabel, zone } from "../journey.js";
+import { Schedule } from "./Flights.jsx";
 
-const dateLabel = (value, options = { day: "numeric", month: "short", year: "numeric" }) =>
-  value ? new Date(value).toLocaleDateString("en-IN", options) : "—";
-
-const timeLabel = (value) =>
-  value ? new Date(value).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true }) : "—";
+function CancelDialog({ controller, children }) {
+  const dialog = useRef(null);
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    element.showModal();
+    return () => element.close();
+  }, []);
+  return <dialog ref={dialog} className="trip-cancel-confirm" aria-label="Confirm cancellation"
+    onCancel={event => { event.preventDefault(); controller.dismissCancel(); }}>
+    {children}
+  </dialog>;
+}
 
 function statusNote(booking) {
   if (booking.status === "initiated") return "Seats are held, but payment has not started.";
-  if (booking.status === "pending") return "Payment is pending; the held seats can still expire.";
-  if (booking.status === "reservation_pending") return "The Booking Service is confirming the seat reservation.";
+  if (booking.status === "pending") return "Payment is pending. Held seats can still expire.";
+  if (booking.status === "reservation_pending") return "Your seat reservation is being confirmed.";
   if (booking.status === "booked") {
     return `Payment accepted by the simulator${booking.paidAt ? ` on ${dateLabel(booking.paidAt)}` : ""}.`;
   }
@@ -116,7 +123,7 @@ function BookingsList({ snapshot, controller, onFindFlight, now }) {
         </div>
       )}
       <div className="trips-toolbar">
-        <span>{pagination?.total ?? snapshot.items.length} booking(s) from the Booking Service</span>
+        <span>{pagination?.total ?? snapshot.items.length} {(pagination?.total ?? snapshot.items.length) === 1 ? "booking" : "bookings"}</span>
         <button className="outline-button" type="button" onClick={() => controller.refreshList()} disabled={refreshing}>
           <RefreshCw size={14} /> Refresh
         </button>
@@ -130,19 +137,15 @@ function BookingsList({ snapshot, controller, onFindFlight, now }) {
                 <TripStatus status={booking.status} />
                 <span className="trip-reference">REF {trip.reference}</span>
               </div>
-              <div className="trip-route">
-                <div><strong>{trip.from}</strong><span>Departure airport</span><small>{dateLabel(trip.departureTime, { day: "numeric", month: "short" })} · {timeLabel(trip.departureTime)}</small></div>
-                <div className="trip-route-line"><Plane size={17} /></div>
-                <div><strong>{trip.to}</strong><span>Arrival airport</span><small>{dateLabel(trip.arrivalTime, { day: "numeric", month: "short" })} · {timeLabel(trip.arrivalTime)}</small></div>
-              </div>
+              <Schedule flight={booking.flight} />
               <p className="trip-status-note">{statusNote(booking)}</p>
               <HoldCountdown booking={booking} now={now} refreshing={refreshing} />
               <div className="trip-card-bottom">
-                <span>{trip.flightNumber} · {trip.seats} traveller(s){trip.flightAvailable ? ` · ${dateLabel(trip.departureTime)}` : ""}</span>
+                <span>{trip.flightNumber} · {trip.seats} {trip.seats === 1 ? "traveller" : "travellers"}{trip.flightAvailable ? ` · ${dateLabel(trip.departureTime)}` : ""}</span>
                 <strong>{currency(trip.amount)}</strong>
               </div>
               <div className="trip-card-actions">
-                <span>Booked {dateLabel(trip.createdAt)}</span>
+                <span>Created {dateLabel(trip.createdAt)}</span>
                 <button className="choose-button" type="button" onClick={() => controller.openDetail(booking.id)}>View details <ArrowRight size={15} /></button>
               </div>
             </article>
@@ -156,12 +159,20 @@ function BookingsList({ snapshot, controller, onFindFlight, now }) {
           <button className="outline-button" type="button" onClick={() => controller.goToPage(snapshot.page + 1)} disabled={snapshot.page >= pagination.totalPages || snapshot.listStatus !== "ready"}>Next</button>
         </div>
       )}
-      <p className="local-history-note"><LockKeyhole size={14} /> Bookings and passenger names are stored by the Booking Service. This browser does not cache trip details.</p>
+      <p className="local-history-note"><LockKeyhole size={14} /> Your bookings are saved to your account.</p>
     </>
   );
 }
 
 function TripDetail({ snapshot, controller, now, onResumePayment }) {
+  const cancelTrigger = useRef(null);
+  const previousCancel = useRef(snapshot.cancelStatus);
+  useLayoutEffect(() => {
+    if (previousCancel.current === "confirming" && snapshot.cancelStatus === "idle") {
+      cancelTrigger.current?.focus();
+    }
+    previousCancel.current = snapshot.cancelStatus;
+  }, [snapshot.cancelStatus]);
   const detail = snapshot.detail;
   const cancelBusy = snapshot.cancelStatus === "busy" || snapshot.cancelStatus === "rechecking";
   const backButton = (
@@ -203,7 +214,7 @@ function TripDetail({ snapshot, controller, now, onResumePayment }) {
       {backButton}
       <article className="panel trip-detail">
         <div className="trip-detail-heading">
-          <div><span className="section-kicker">OWNER BOOKING DETAIL</span><h2>Booking {trip.reference}</h2></div>
+          <div><span className="section-kicker">ITINERARY</span><h2>Booking {trip.reference}</h2></div>
           <TripStatus status={detail.status} />
         </div>
         <p className="trip-status-note">{statusNote(detail)}</p>
@@ -216,17 +227,13 @@ function TripDetail({ snapshot, controller, now, onResumePayment }) {
         )}
         {snapshot.actionNotice && <div className="notice-box" role="status"><CircleHelp size={17} /><span>{snapshot.actionNotice}</span></div>}
 
-        <div className="trip-route trip-detail-route">
-          <div><strong>{trip.from}</strong><span>Departure airport</span><small>{dateLabel(trip.departureTime, { day: "numeric", month: "short", year: "numeric" })} · {timeLabel(trip.departureTime)}</small></div>
-          <div className="trip-route-line"><Plane size={17} /></div>
-          <div><strong>{trip.to}</strong><span>Arrival airport</span><small>{dateLabel(trip.arrivalTime, { day: "numeric", month: "short", year: "numeric" })} · {timeLabel(trip.arrivalTime)}</small></div>
-        </div>
+        <Schedule flight={detail.flight} />
         {!trip.flightAvailable && (
           <div className="notice-box"><CircleHelp size={17} /><span><strong>Flight details unavailable</strong> The Flight Service did not supply flight information for this booking. The saved booking reference, amount, seats and status are still shown.</span></div>
         )}
         <div className="trip-detail-grid">
           <div><span>FLIGHT</span><strong>{trip.flightNumber}</strong></div>
-          <div><span>BOOKED ON</span><strong>{dateLabel(trip.createdAt)}</strong></div>
+          <div><span>CREATED</span><strong>{dateLabel(trip.createdAt)}</strong></div>
           <div><span>SEATS</span><strong>{trip.seats}</strong></div>
           <div><span>AMOUNT</span><strong>{currency(trip.amount)}</strong></div>
         </div>
@@ -236,18 +243,18 @@ function TripDetail({ snapshot, controller, now, onResumePayment }) {
           {passengerRows.length ? (
             <ul>{passengerRows.map((passenger, index) => <li key={passenger.id ?? index}><UserRound size={14} /> {passenger.fullName}</li>)}</ul>
           ) : <p>No passenger names were returned for this booking.</p>}
-          <p className="small-note">Shown only in this signed-in owner's detail view. Passenger names are not stored by this browser.</p>
+          <p className="small-note">Passenger names are saved with this booking.</p>
         </div>
 
         {snapshot.cancelStatus === "confirming" && (
-          <div className="trip-cancel-confirm" role="alertdialog" aria-label="Confirm cancellation">
+          <CancelDialog controller={controller}>
             <strong>Cancel booking {trip.reference}?</strong>
             <p>This unpaid hold will be cancelled and its seats released. The Booking Service will confirm the result.</p>
             <div>
               <button className="outline-button" type="button" onClick={() => controller.dismissCancel()}>Keep reservation</button>
               <button className="danger-button" type="button" onClick={() => controller.confirmCancel()}>Confirm cancellation</button>
             </div>
-          </div>
+          </CancelDialog>
         )}
         {snapshot.cancelStatus === "busy" && <div className="trip-cancel-status" role="status">Cancelling the unpaid reservation…</div>}
         {snapshot.cancelStatus === "rechecking" && <div className="trip-cancel-status" role="status">Checking the current saved booking status…</div>}
@@ -265,14 +272,14 @@ function TripDetail({ snapshot, controller, now, onResumePayment }) {
               </button>
             )}
             {cancellable && (
-              <button className="outline-button" type="button" onClick={() => controller.beginCancel()} disabled={actionsLocked}>
+              <button className="outline-button" type="button" ref={cancelTrigger} onClick={() => controller.beginCancel()} disabled={actionsLocked}>
                 Cancel unpaid reservation
               </button>
             )}
             <button className="outline-button" type="button" onClick={() => controller.refreshDetail()} disabled={actionsLocked}>
               <RefreshCw size={14} /> Refresh status
             </button>
-            {payable && <p className="small-note trip-action-note">Payment can be resumed only while the hold is awaiting payment. Retries reuse the same payment key for this booking.</p>}
+            {payable && <p className="small-note trip-action-note">Resume payment before your hold expires.</p>}
             {detail.status === "reservation_pending" && <p className="small-note trip-action-note">Seats are still being confirmed. Refresh the status before paying or cancelling.</p>}
             {detail.status === "booked" && <p className="small-note trip-action-note">This booking is paid. Cancellation is not available for paid bookings.</p>}
             {detail.status === "cancelled" && <p className="small-note trip-action-note">This reservation is already inactive; no further action is available.</p>}
@@ -352,8 +359,11 @@ export default function MyTrips({
   const controller = controllerRef.current;
 
   return (
-    <main className="trips-page content-shell">
-      <div className="checkout-heading"><span className="section-kicker">YOUR TRAVEL JOURNAL</span><h1>My <em>trips.</em></h1><p>Your bookings from the Booking Service.</p></div>
+    <main className="journey trips-page">
+      <header className="journey-head">
+        <div><small>Bookings · Local times in {zone}</small><h1 tabIndex={-1}>My Trips</h1></div>
+        <button onClick={onFindFlight}><ArrowLeft size={16} /> Back to search</button>
+      </header>
       {!token ? (
         <div className="empty-state">
           <div className="empty-icon"><UserRound size={23} /></div>

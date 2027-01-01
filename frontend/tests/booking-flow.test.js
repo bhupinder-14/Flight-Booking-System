@@ -118,3 +118,9 @@ test("history matching requires the same flight, seat count, and passenger list"
 
   assert.deepEqual(findMatchingBookings(bookings, attempted).map((booking) => booking.id), [1]);
 });
+
+test("throttled and conflicting payments require reconciliation before retry", () => {
+  for (const status of [429, 409]) {
+    assert.equal(classifyPaymentFailure(new ApiError("Please retry", { status })).action, "reconcile");
+  }
+});

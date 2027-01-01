@@ -59,6 +59,9 @@ export function classifyCreationFailure(error) {
 export function classifyPaymentFailure(error) {
   const status = Number(error?.status);
   const detail = error?.message || "";
+  if (status === 429) {
+    return { action: "reconcile", message: "Too many requests. Wait before checking the booking and retrying payment." };
+  }
   if (status === 409 && /expired/i.test(detail)) {
     return {
       action: "blocked",

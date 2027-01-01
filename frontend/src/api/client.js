@@ -10,6 +10,7 @@ export class ApiError extends Error {
 }
 
 function errorMessage(payload, status) {
+  if (status === 429) return "Too many requests. Please wait before trying again.";
   const candidate = payload?.error?.message ?? payload?.error ?? payload?.message;
   if (Array.isArray(candidate)) return candidate.join(", ");
   if (typeof candidate === "string" && candidate.trim()) return candidate;

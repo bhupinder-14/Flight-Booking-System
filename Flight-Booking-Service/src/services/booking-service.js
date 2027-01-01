@@ -101,6 +101,9 @@ async function createBooking(data) {
     await transaction.commit();
   } catch (error) {
     if (!transaction.finished) await transaction.rollback();
+    if (error.response?.status === StatusCodes.NOT_FOUND) {
+      throw new AppError(error.response.data?.error?.message || "Flight not found", StatusCodes.NOT_FOUND);
+    }
     throw error;
   }
 

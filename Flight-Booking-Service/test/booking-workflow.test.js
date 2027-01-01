@@ -131,6 +131,37 @@ test("booking requires one valid passenger name per reserved seat", () => {
   assert.equal(validateBookingRequest({ flightId: 3, userId: 8, noofSeats: 1, passengers: [{ fullName: " One " }] }).passengers[0].fullName, "One");
 });
 
+test("unknown flight lookup retains the downstream 404 before reservation", async () => {
+  axios.get = async () => {
+    throw Object.assign(new Error("Request failed"), {
+      response: { status: 404, data: { error: { message: "Flight not found" } } },
+    });
+  };
+  await assert.rejects(BookingService.createBooking({
+    flightId: 3, userId: 8, noofSeats: 1, passengers: [{ fullName: "Passenger" }],
+  }), { statusCode: 404, explanation: "Flight not found" });
+});
+
+test("departed flight retains the reservation conflict after compensation", async (t) => {
+  state.booking.status = "reservation_pending";
+  Booking.create = async () => state.booking;
+  t.mock.method(db.Passenger, "bulkCreate", async () => []);
+  axios.post = async (url) => {
+    if (url.endsWith("/release")) {
+      state.releaseCalls++;
+      return { data: { success: true } };
+    }
+    throw Object.assign(new Error("Request failed"), {
+      response: { status: 409, data: { error: { message: "Flight has already departed" } } },
+    });
+  };
+  await assert.rejects(BookingService.createBooking({
+    flightId: 3, userId: 8, noofSeats: 1, passengers: [{ fullName: "Passenger" }],
+  }), { statusCode: 409, explanation: "Flight has already departed" });
+  assert.equal(state.releaseCalls, 1);
+  assert.equal(state.booking.status, "cancelled");
+});
+
 test("failed Booking DB persistence never calls the Flight reservation endpoint", async () => {
   let reserveCalls = 0;
   axios.post = async () => { reserveCalls += 1; };
